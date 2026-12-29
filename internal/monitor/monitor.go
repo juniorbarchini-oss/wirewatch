@@ -80,7 +80,7 @@ type Monitor struct {
 	mu      sync.Mutex
 	state   State
 	details Details
-	loaded  time.Time // last good details
+	asked   time.Time // last time the details were asked for
 	meters  map[int]*meter.Meter
 	last    Traffic // the reading before this one
 	history map[int][]point
@@ -152,7 +152,7 @@ func (m *Monitor) Cycle(ctx context.Context) {
 }
 
 func (m *Monitor) read(ctx context.Context) error {
-	if m.loaded.IsZero() {
+	if len(m.details.Ports) == 0 {
 		if err := m.readDetails(ctx); err != nil {
 			return err
 		}
@@ -162,13 +162,20 @@ func (m *Monitor) read(ctx context.Context) error {
 		return err
 	}
 	m.applyTraffic(t)
-	if time.Since(m.loaded) >= detailsEvery {
-		return m.readDetails(ctx)
+	if time.Since(m.asked) >= detailsEvery {
+		// The traffic is good, so a failure here only leaves the names from before and no health.
+		if err := m.readDetails(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("reading the details failed: %v", err)
+			m.mu.Lock()
+			m.details.Health = Health{}
+			m.mu.Unlock()
+		}
 	}
 	return nil
 }
 
 func (m *Monitor) readDetails(ctx context.Context) error {
+	m.asked = time.Now()
 	d, err := m.src.Details(ctx)
 	if err != nil {
 		return err
@@ -176,8 +183,10 @@ func (m *Monitor) readDetails(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
-	m.details, m.loaded = d, now
+	m.details = d
+	present := map[int]bool{}
 	for _, p := range d.Ports {
+		present[p.ID] = true
 		list := m.faults[p.ID]
 		if n := len(list); n > 0 && (p.Errors < list[n-1].errors || p.Discards < list[n-1].discards) {
 			list = nil // the switch started its counters again
@@ -188,6 +197,13 @@ func (m *Monitor) readDetails(ctx context.Context) error {
 		}
 		m.faults[p.ID] = list
 	}
+	for id := range m.history {
+		if !present[id] { // a group that no longer exists
+			delete(m.history, id)
+			delete(m.meters, id)
+			delete(m.faults, id)
+		}
+	}
 	return nil
 }
 
@@ -197,7 +213,8 @@ func (m *Monitor) applyTraffic(t Traffic) {
 	restarted := t.Uptime < m.last.Uptime
 	if restarted {
 		log.Print("the switch restarted")
-		m.loaded = time.Unix(0, 0) // names, speeds and groups may be others now
+		m.asked = time.Time{} // names, speeds and groups may be others now
+		clear(m.faults)
 	}
 	// After a restart or a missing reading there is no telling how many refreshes went by: start again.
 	if restarted || t.At.Sub(m.last.At) > m.interval*3/2 {
@@ -221,16 +238,20 @@ func (m *Monitor) applyTraffic(t Traffic) {
 		if f := m.faults[p.ID]; len(f) > 0 {
 			s.ErrorsHour, s.DiscardsHour = p.Errors-f[0].errors, p.Discards-f[0].discards
 		}
-		if c, found := t.Ports[p.ID]; found {
-			s.Up = c.Up
-			if c.Up {
-				s.Speed = p.Speed
-			}
-			x := m.meters[p.ID]
-			if x == nil {
-				x = &meter.Meter{Interval: m.interval}
-				m.meters[p.ID] = x
-			}
+		x := m.meters[p.ID]
+		if x == nil {
+			x = &meter.Meter{Interval: m.interval}
+			m.meters[p.ID] = x
+		}
+		c, found := t.Ports[p.ID]
+		switch {
+		case !found: // unknown, and what comes next cannot be compared with what came before
+			x.Reset()
+		case !c.Up: // no link, no traffic
+			x.Reset()
+			s.RX, s.TX = new(float64), new(float64)
+		default:
+			s.Up, s.Speed = true, p.Speed
 			if rx, tx, ok := x.Add(t.At, c.In, c.Out); ok {
 				s.RX, s.TX = &rx, &tx
 			}

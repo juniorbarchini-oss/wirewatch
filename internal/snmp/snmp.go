@@ -32,7 +32,8 @@ const (
 	ifHCOut       = "1.3.6.1.2.1.31.1.1.1.10"
 	ifSpeed       = "1.3.6.1.2.1.31.1.1.1.15"
 	ifAlias       = "1.3.6.1.2.1.31.1.1.1.18"
-	lagOf         = "1.2.840.10006.300.43.1.2.1.1.13"
+	lagKey        = "1.2.840.10006.300.43.1.2.1.1.5"  // on the N-Series, the id of the group it is configured in
+	lagOf         = "1.2.840.10006.300.43.1.2.1.1.13" // the group it is working in, 0 while it is down
 
 	// Dell N-Series
 	dell      = "1.3.6.1.4.1.674.10895.5000.2.6132.1.1."
@@ -110,7 +111,21 @@ func (s *Switch) get(oids []string) (map[string]gosnmp.SnmpPDU, error) {
 	return got, nil
 }
 
-func number(v gosnmp.SnmpPDU) uint64 { return gosnmp.ToBigInt(v.Value).Uint64() }
+// number is 0 for anything that is not a number or is negative; valid tells them apart.
+func number(v gosnmp.SnmpPDU) uint64 {
+	if !valid(v) {
+		return 0
+	}
+	return gosnmp.ToBigInt(v.Value).Uint64()
+}
+
+func valid(v gosnmp.SnmpPDU) bool {
+	switch v.Type {
+	case gosnmp.Integer, gosnmp.Counter32, gosnmp.Gauge32, gosnmp.Uinteger32, gosnmp.TimeTicks, gosnmp.Counter64:
+		return gosnmp.ToBigInt(v.Value).Sign() >= 0
+	}
+	return false
+}
 
 func text(v gosnmp.SnmpPDU) string {
 	b, _ := v.Value.([]byte)
@@ -132,16 +147,15 @@ func (s *Switch) Traffic(ctx context.Context) (monitor.Traffic, error) {
 			return err
 		}
 		t.At = start.Add(time.Since(start) / 2)
-		up, found := got[sysUpTime]
-		if !found {
+		up := got[sysUpTime]
+		if !valid(up) {
 			return errors.New("no uptime in the answer")
 		}
 		t.Uptime = time.Duration(number(up)) * 10 * time.Millisecond
 		for _, id := range s.ports {
-			in, ok1 := got[at(ifHCIn, id)]
-			out, ok2 := got[at(ifHCOut, id)]
-			if ok1 && ok2 {
-				t.Ports[id] = monitor.Counters{In: number(in), Out: number(out), Up: number(got[at(ifOper, id)]) == 1}
+			in, out, oper := got[at(ifHCIn, id)], got[at(ifHCOut, id)], got[at(ifOper, id)]
+			if valid(in) && valid(out) && valid(oper) {
+				t.Ports[id] = monitor.Counters{In: number(in), Out: number(out), Up: number(oper) == 1}
 			}
 		}
 		return nil
@@ -152,20 +166,30 @@ func (s *Switch) Traffic(ctx context.Context) (monitor.Traffic, error) {
 func (s *Switch) Details(ctx context.Context) (monitor.Details, error) {
 	var d monitor.Details
 	err := s.do(ctx, func() error {
-		groups, err := s.client.BulkWalkAll(lagOf)
-		if err != nil {
-			return err
-		}
-		lag, used := map[int]int{}, map[int]bool{}
-		for _, v := range groups {
-			if g := int(number(v)); g != 0 {
-				lag[last(v.Name)] = g
-				used[g] = true
-			}
-		}
 		names, err := s.client.BulkWalkAll(ifName)
 		if err != nil {
 			return err
+		}
+		isGroup := map[int]bool{}
+		for _, v := range names {
+			if kind, _ := classify(text(v)); kind == "lag" {
+				isGroup[last(v.Name)] = true
+			}
+		}
+		lag, used := map[int]int{}, map[int]bool{}
+		for _, column := range []string{lagOf, lagKey} { // the configured one wins
+			list, err := s.client.BulkWalkAll(column)
+			if err != nil {
+				return err
+			}
+			for _, v := range list {
+				if g := int(number(v)); isGroup[g] {
+					lag[last(v.Name)] = g
+				}
+			}
+		}
+		for _, g := range lag {
+			used[g] = true
 		}
 		var ids []int
 		for _, v := range names {
@@ -191,12 +215,7 @@ func (s *Switch) Details(ctx context.Context) (monitor.Details, error) {
 		if err != nil {
 			return err
 		}
-		count := func(oid string, id int) uint64 {
-			if v, found := got[at(oid, id)]; found {
-				return number(v)
-			}
-			return 0
-		}
+		count := func(oid string, id int) uint64 { return number(got[at(oid, id)]) }
 		for i := range d.Ports {
 			p := &d.Ports[i]
 			p.Alias = text(got[at(ifAlias, p.ID)])
@@ -208,23 +227,19 @@ func (s *Switch) Details(ctx context.Context) (monitor.Details, error) {
 		d.Name = text(got[sysName])
 		d.Model, _, _ = strings.Cut(text(got[sysDescr]), ",")
 		d.Health.CPU = percent(text(got[dellCPU]))
-		if free, total := got[dellFree], got[dellTotal]; free.Value != nil && total.Value != nil && number(total) > 0 {
+		if free, total := got[dellFree], got[dellTotal]; valid(free) && number(total) > 0 {
 			used := 100 * (1 - float64(number(free))/float64(number(total)))
 			d.Health.Memory = &used
 		}
 		// The hottest sensor and the slowest fan. A switch without them is fine.
-		if list, err := s.client.BulkWalkAll(dellTemps); err != nil {
-			return err
-		} else if len(list) > 0 {
+		if list, err := s.client.BulkWalkAll(dellTemps); err == nil && len(list) > 0 {
 			hot := 0.0
 			for _, v := range list {
 				hot = max(hot, float64(number(v)))
 			}
 			d.Health.Temp = &hot
 		}
-		if list, err := s.client.BulkWalkAll(dellFans); err != nil {
-			return err
-		} else if len(list) > 0 {
+		if list, err := s.client.BulkWalkAll(dellFans); err == nil && len(list) > 0 {
 			slow := int(number(list[0]))
 			for _, v := range list {
 				slow = min(slow, int(number(v)))

@@ -41,6 +41,8 @@ export class PortChart {
       this.abort.abort();
       this.abort = null;
     }
+    this.data = [[], [], []];
+    this.destroyPlot();
     this.showStatus('Loading 1-hour history…');
 
     const controller = new AbortController();
@@ -53,11 +55,16 @@ export class PortChart {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const h = await res.json();
       if (this.portId !== portId) return;
+      const live = this.data; // what arrived while the history was on its way
       this.data = [
         Array.isArray(h.t) ? h.t.slice() : [],
         Array.isArray(h.rx) ? h.rx.map(cleanVal) : [],
         Array.isArray(h.tx) ? h.tx.map(cleanVal) : [],
       ];
+      const last = this.data[0].at(-1) ?? 0;
+      live[0].forEach((t, i) => {
+        if (t > last) live.forEach((column, c) => this.data[c].push(column[i]));
+      });
       this.trim();
       this.rebuild();
       if (this.data[0].length < 2) {
@@ -76,6 +83,14 @@ export class PortChart {
     } finally {
       if (this.abort === controller) this.abort = null;
     }
+  }
+
+  /* After a cut: the server has what this page missed, gaps included. */
+  reload() {
+    const id = this.portId;
+    if (id === null) return;
+    this.portId = null;
+    this.select(id);
   }
 
   push(tsSec, rx, tx) {

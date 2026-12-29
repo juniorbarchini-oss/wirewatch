@@ -7,7 +7,7 @@ network monitor made for hundreds of devices is too much.
 - **The last hour** of any port, with one click.
 - **Link aggregation**: the total of each group, how its members share it, and a warning if one is down.
 - **What goes wrong**: errors, discards, and links that negotiated less than 1 Gbit/s.
-- **Small**: one process of about 15 MB of memory. No database, nothing to install on the switch.
+- **Small**: one process that uses about 15 MB of memory with 28 ports. No database, nothing to install on the switch.
 - **Read-only**: it cannot change anything on the switch.
 
 > **Status: young.** Tested on a Dell EMC N2024 (DNOS 6.7). Other switches of the N-Series should work. Other brands
@@ -31,7 +31,11 @@ Open `http://localhost:8080`.
 docker run -d --name wirewatch --restart unless-stopped -p 8080:8080 -v ./data:/data ghcr.io/juniorbarchini-oss/wirewatch
 ```
 
-It also runs as an OCI container on Proxmox VE 9: 128 MB of memory is plenty. Keep `/data` in its own mount point.
+### On Proxmox VE 9, as an OCI container
+
+Pull `ghcr.io/juniorbarchini-oss/wirewatch` with a version tag into a storage that holds templates, and create the
+container from it: unprivileged, 1 core, 128 MB of memory, and a mount point of its own for `/data`, so that the
+settings survive when the container is replaced. Start it, write `/data/config.json` inside, and restart it.
 
 | Setting | Default | |
 |---|---|---|
@@ -48,9 +52,10 @@ home network and do not publish it on the internet.
 
 ## Why 2 seconds
 
-The N2024 refreshes its counters every 2.1 seconds. Reading faster brings nothing new, and reading slower makes steady
-traffic look like it jumps, because some readings hold one refresh and others two. Wirewatch follows the rhythm of each
-port and shows the average of the last 6 seconds.
+The N2024 we measured refreshes its counters about every 2.1 seconds. Reading faster brings nothing new. Reading slower
+makes steady traffic look like it jumps, because some readings hold one refresh and others two: at 3 seconds we saw
+jumps of up to 25 %, and at 2 seconds, following the rhythm of each port, ±5 %. What you see is the average of the last 6 seconds, or
+of the last three readings if they are slower.
 
 ## API
 

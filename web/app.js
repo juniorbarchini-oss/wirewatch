@@ -189,7 +189,9 @@ function reducedMotion() {
 }
 
 function handleState(state) {
+  const resumed = app.state && state.ok && (!app.connected || !app.state.ok);
   app.connected = true;
+  app.lastMessage = Date.now();
   app.state = state;
 
   if (state.at && state.at > 0) {
@@ -225,14 +227,14 @@ function handleState(state) {
     }
   }
 
+  if (resumed) chart.reload();
+
   // Push live point to active uPlot graph
   if (app.selectedId !== null) {
     const sel = ports.find((p) => p.id === app.selectedId);
     if (sel) {
       if (state.ok && state.at > 0) {
         chart.push(sampleTs, sel.rx_bps, sel.tx_bps);
-      } else if (!state.ok) {
-        chart.push(Math.floor(Date.now() / 1000), null, null);
       }
     }
   }
@@ -339,25 +341,22 @@ function renderSummary(ports, dimmed) {
   let upCount = 0;
   let rxSum = 0;
   let txSum = 0;
-  let hasRate = false;
+  let allRx = true;
+  let allTx = true;
   let faultHour = 0;
 
   for (const p of physical) {
     if (p.up) upCount++;
-    if (p.rx_bps !== null && p.rx_bps !== undefined) {
-      rxSum += p.rx_bps;
-      hasRate = true;
-    }
-    if (p.tx_bps !== null && p.tx_bps !== undefined) {
-      txSum += p.tx_bps;
-      hasRate = true;
-    }
+    if (p.rx_bps == null) allRx = false;
+    else rxSum += p.rx_bps;
+    if (p.tx_bps == null) allTx = false;
+    else txSum += p.tx_bps;
     faultHour += (p.errors_hour || 0) + (p.discards_hour || 0);
   }
 
   ui.statLinks.textContent = `${upCount} / ${physical.length}`;
-  ui.statRx.textContent = dimmed || !hasRate ? '–' : formatBps(rxSum);
-  ui.statTx.textContent = dimmed || !hasRate ? '–' : formatBps(txSum);
+  ui.statRx.textContent = dimmed || !allRx ? '–' : formatBps(rxSum);
+  ui.statTx.textContent = dimmed || !allTx ? '–' : formatBps(txSum);
   ui.statFaults.textContent = formatCount(faultHour);
   ui.statFaultsCard.classList.toggle('has-fault', faultHour > 0);
 }
@@ -506,6 +505,8 @@ function renderLAGs(ports, lagIds, dimmed) {
     // Compute share of member traffic
     const sumRx = members.reduce((acc, m) => acc + (m.rx_bps || 0), 0);
     const sumTx = members.reduce((acc, m) => acc + (m.tx_bps || 0), 0);
+    // A share of a total that is not complete would be false.
+    const complete = !dimmed && upMembers.every((m) => m.rx_bps !== null && m.tx_bps !== null);
 
     // Sync member rows incrementally
     const memKey = members.map((m) => m.id).join(',');
@@ -532,14 +533,12 @@ function renderLAGs(ports, lagIds, dimmed) {
         mr.pct.className = 'lag-mem-pct down';
         mr.pct.textContent = m.admin_up ? 'DOWN' : 'OFF';
       } else {
-        const rxPct = !dimmed && sumRx > 0 && m.rx_bps !== null ? Math.round((m.rx_bps / sumRx) * 100) : 0;
-        const txPct = !dimmed && sumTx > 0 && m.tx_bps !== null ? Math.round((m.tx_bps / sumTx) * 100) : 0;
+        const rxPct = complete && sumRx > 0 ? Math.round((m.rx_bps / sumRx) * 100) : 0;
+        const txPct = complete && sumTx > 0 ? Math.round((m.tx_bps / sumTx) * 100) : 0;
         mr.rxFill.style.width = `${rxPct}%`;
         mr.txFill.style.width = `${txPct}%`;
         mr.pct.className = 'lag-mem-pct';
-        mr.pct.textContent = dimmed || (m.rx_bps === null && m.tx_bps === null)
-          ? '–'
-          : `${rxPct}% / ${txPct}%`;
+        mr.pct.textContent = complete ? `${rxPct}% / ${txPct}%` : '–';
       }
     }
   }
@@ -888,5 +887,13 @@ function connect() {
     }
   };
 }
+
+// The server sends something every 15 s at most: a longer silence is a broken connection the browser did not notice.
+setInterval(() => {
+  if (!app.connected || Date.now() - app.lastMessage < 40000) return;
+  app.connected = false;
+  renderAll();
+  connect();
+}, 5000);
 
 connect();

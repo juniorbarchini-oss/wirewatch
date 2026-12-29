@@ -15,6 +15,14 @@ import {
 import { SwitchFaceplate } from './faceplate.js';
 import { PortChart } from './chart.js';
 import { drawSpark, pushSpark } from './spark.js';
+import {
+  DeviceEditorController,
+  devicesForPort,
+  portDeviceSummary,
+  renderDevicesTable,
+  renderPortDevices,
+} from './devices.js';
+import { renderUsageView } from './usage.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -28,6 +36,8 @@ const ui = {
   alertTitle: el('alert-title'),
   alertMessage: el('alert-message'),
   alertLast: el('alert-last'),
+  warningBanner: el('warning-banner'),
+  warningMessage: el('warning-message'),
 
   statLinks: el('stat-links'),
   statRx: el('stat-rx'),
@@ -61,10 +71,25 @@ const ui = {
   detailTx: el('detail-tx'),
   detailRxPeak: el('detail-rx-peak'),
   detailTxPeak: el('detail-tx-peak'),
+  chartMetaNote: el('chart-meta-note'),
+  rangeBtns: Array.from(document.querySelectorAll('.range-btn')),
+  detailDevicesBox: el('detail-devices-box'),
+  detailDevicesNote: el('detail-devices-note'),
+  detailDevicesList: el('detail-devices-list'),
 
   lagSection: el('lag-section'),
   lagGrid: el('lag-grid'),
 
+  tabPorts: el('tab-ports'),
+  tabPortsCount: el('tab-ports-count'),
+  tabDevices: el('tab-devices'),
+  tabDevicesUnnamed: el('tab-devices-unnamed'),
+  tabUsage: el('tab-usage'),
+  viewPorts: el('view-ports'),
+  viewDevices: el('view-devices'),
+  viewUsage: el('view-usage'),
+
+  thDevice: el('th-device'),
   portsCount: el('ports-count'),
   portsBody: el('ports-body'),
   portsEmpty: el('ports-empty'),
@@ -72,31 +97,87 @@ const ui = {
   sortPort: el('sort-port'),
   toggleFree: el('toggle-free'),
 
+  devicesCount: el('devices-count'),
+  devSearch: el('dev-search'),
+  devFilterBtns: Array.from(document.querySelectorAll('.dev-filter-btn')),
+  devicesBody: el('devices-body'),
+  devicesEmpty: el('devices-empty'),
+
+  usageSince: el('usage-since'),
+  usageSummary: el('usage-summary'),
+  usageBody: el('usage-body'),
+  usageEmpty: el('usage-empty'),
+  usageSortBtns: Array.from(document.querySelectorAll('.usage-sort-btn')),
+
   footerUpdated: el('footer-updated'),
 };
 
 const app = {
   state: null,
   connected: false,
+  lastMessage: 0,
   lastGoodAt: 0,
   lastSampleTs: 0,
   selectedId: null,
   userSelected: false,
+  selectedRange: '1h',
+  activeTab: 'ports', // 'ports' | 'devices' | 'usage'
   sortMode: 'traffic', // 'traffic' | 'port'
   showFree: false,
+  dbAvailable: true,
+  devices: [],
+  devicesLoaded: false,
+  devQuery: '',
+  devFilter: 'all', // 'all' | 'unnamed' | 'online'
+  usage: null,
+  usageSort: 'month',
   sparks: new Map(), // portId -> { rx: [], tx: [] }
   rowNodes: new Map(), // portId -> row refs
   lagNodes: new Map(), // lagId -> card refs
   es: null,
+  lastDevicesFetch: 0,
+  lastUsageFetch: 0,
 };
+
+const editor = new DeviceEditorController(async (mac, name) => {
+  try {
+    const res = await fetch(`api/devices/${encodeURIComponent(mac)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    if (res.status === 204) {
+      const target = app.devices.find((d) => d.mac === mac);
+      if (target) target.name = name;
+      // Re-sort consistently with server naming precedence
+      app.devices.sort((a, b) => {
+        const la = (a.name || a.router_name || `\uffff${a.mac}`).toLowerCase();
+        const lb = (b.name || b.router_name || `\uffff${b.mac}`).toLowerCase();
+        return la < lb ? -1 : la > lb ? 1 : 0;
+      });
+      return { ok: true };
+    }
+    const msg = (await res.text()).trim();
+    return { ok: false, error: msg || `HTTP ${res.status}` };
+  } catch {
+    return { ok: false, error: 'Network error while saving' };
+  }
+});
 
 const faceplate = new SwitchFaceplate(el('faceplate-mount'), el('port-tooltip'), (id) => {
   selectPort(id, true);
 });
 
-const chart = new PortChart(el('chart-wrap'), el('chart-status'), ({ peakRx, peakTx }) => {
-  ui.detailRxPeak.textContent = peakRx === null ? 'peak –' : `peak ${formatBps(peakRx)}`;
-  ui.detailTxPeak.textContent = peakTx === null ? 'peak –' : `peak ${formatBps(peakTx)}`;
+const chart = new PortChart(el('chart-wrap'), el('chart-status'), {
+  onStats: ({ peakRx, peakTx }) => {
+    ui.detailRxPeak.textContent = peakRx === null ? 'peak –' : `peak ${formatBps(peakRx)}`;
+    ui.detailTxPeak.textContent = peakTx === null ? 'peak –' : `peak ${formatBps(peakTx)}`;
+  },
+  onMeta: ({ note, unavailable }) => {
+    ui.chartMetaNote.textContent = note || '';
+    ui.chartMetaNote.classList.toggle('is-warn', !!unavailable);
+  },
+  onDbUnavailable: () => markDbUnavailable(),
 });
 
 // Controls
@@ -113,10 +194,45 @@ ui.detailLagBtn.addEventListener('click', () => {
   if (lagId) selectPort(lagId, true);
 });
 
+for (const btn of ui.rangeBtns) {
+  btn.addEventListener('click', () => {
+    const r = btn.dataset.range;
+    if (!r || btn.disabled) return;
+    setRange(r);
+  });
+}
+
+ui.tabPorts.addEventListener('click', () => setTab('ports'));
+ui.tabDevices.addEventListener('click', () => setTab('devices'));
+ui.tabUsage.addEventListener('click', () => setTab('usage'));
+
+ui.devSearch.addEventListener('input', () => {
+  app.devQuery = ui.devSearch.value;
+  renderAllDevices();
+});
+
+for (const btn of ui.devFilterBtns) {
+  btn.addEventListener('click', () => {
+    app.devFilter = btn.dataset.filter || 'all';
+    for (const b of ui.devFilterBtns) b.setAttribute('aria-pressed', String(b === btn));
+    renderAllDevices();
+  });
+}
+
+for (const btn of ui.usageSortBtns) {
+  btn.addEventListener('click', () => {
+    app.usageSort = btn.dataset.sort || 'month';
+    for (const b of ui.usageSortBtns) b.setAttribute('aria-pressed', String(b === btn));
+    renderUsage();
+  });
+}
+
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && app.state) {
     chart.syncVisible();
     renderTable(app.state.ports, getLagMap(app.state.ports), getLagIds(app.state.ports), isDimmed());
+    if (Date.now() - app.lastDevicesFetch > 30_000) fetchDevices();
+    if (Date.now() - app.lastUsageFetch > 60_000) fetchUsage();
   }
 });
 
@@ -124,6 +240,50 @@ window.addEventListener('beforeunload', () => {
   if (app.es) app.es.close();
   chart.destroy();
 });
+
+function markDbUnavailable() {
+  if (!app.dbAvailable) return;
+  app.dbAvailable = false;
+  for (const btn of ui.rangeBtns) {
+    if (btn.dataset.range !== '1h') btn.disabled = true;
+  }
+  ui.tabDevices.hidden = true;
+  ui.tabUsage.hidden = true;
+  ui.thDevice.hidden = true;
+  ui.detailDevicesBox.hidden = true;
+  if (app.activeTab !== 'ports') setTab('ports');
+  if (app.state) {
+    renderTable(app.state.ports, getLagMap(app.state.ports), getLagIds(app.state.ports), isDimmed());
+  }
+}
+
+function setTab(tab) {
+  app.activeTab = tab;
+  ui.tabPorts.setAttribute('aria-selected', String(tab === 'ports'));
+  ui.tabDevices.setAttribute('aria-selected', String(tab === 'devices'));
+  ui.tabUsage.setAttribute('aria-selected', String(tab === 'usage'));
+  ui.viewPorts.hidden = tab !== 'ports';
+  ui.viewDevices.hidden = tab !== 'devices';
+  ui.viewUsage.hidden = tab !== 'usage';
+  if (tab === 'devices') {
+    if (Date.now() - app.lastDevicesFetch > 15_000) fetchDevices();
+    renderAllDevices();
+  } else if (tab === 'usage') {
+    if (Date.now() - app.lastUsageFetch > 30_000) fetchUsage();
+    renderUsage();
+  }
+}
+
+function setRange(range) {
+  if (range !== '1h' && !app.dbAvailable) return;
+  app.selectedRange = range;
+  for (const b of ui.rangeBtns) {
+    b.setAttribute('aria-pressed', String(b.dataset.range === range));
+  }
+  if (app.selectedId !== null) {
+    chart.select(app.selectedId, range);
+  }
+}
 
 function setSort(mode) {
   if (app.sortMode === mode) return;
@@ -165,7 +325,7 @@ function selectPort(id, byUser) {
     deviceName: app.state.device?.name,
   });
   updateSelectedHighlights();
-  chart.select(id);
+  chart.select(id, app.selectedRange);
 
   if (byUser) {
     const r = ui.detailPanel.getBoundingClientRect();
@@ -223,19 +383,21 @@ function handleState(state) {
     if (pick) {
       app.selectedId = pick.id;
       ui.detailPanel.hidden = false;
-      chart.select(pick.id);
+      chart.select(pick.id, app.selectedRange);
     }
   }
 
-  if (resumed) chart.reload();
+  if (resumed) {
+    chart.reload();
+    fetchDevices();
+    fetchUsage();
+  }
 
-  // Push live point to active uPlot graph
+  // Push live point to active uPlot graph (1h only; chart ignores other ranges)
   if (app.selectedId !== null) {
     const sel = ports.find((p) => p.id === app.selectedId);
-    if (sel) {
-      if (state.ok && state.at > 0) {
-        chart.push(sampleTs, sel.rx_bps, sel.tx_bps);
-      }
+    if (sel && state.ok && state.at > 0) {
+      chart.push(sampleTs, sel.rx_bps, sel.tx_bps);
     }
   }
 
@@ -287,6 +449,14 @@ function renderAll() {
     ui.alertBanner.hidden = true;
   }
 
+  // Non-fatal warning banner (does NOT dim live readings)
+  if (s.warning) {
+    ui.warningMessage.textContent = s.warning;
+    ui.warningBanner.hidden = false;
+  } else {
+    ui.warningBanner.hidden = true;
+  }
+
   const ports = Array.isArray(s.ports) ? s.ports : [];
   const lagMap = getLagMap(ports);
   const lagIds = getLagIds(ports);
@@ -309,6 +479,9 @@ function renderAll() {
 
   renderLAGs(ports, lagIds, dimmed);
   renderTable(ports, lagMap, lagIds, dimmed);
+
+  if (app.activeTab === 'devices') renderAllDevices();
+  if (app.activeTab === 'usage') renderUsage();
 
   ui.footerUpdated.textContent = app.lastGoodAt > 0
     ? `Last good reading: ${formatTime(app.lastGoodAt)}`
@@ -364,7 +537,6 @@ function renderSummary(ports, dimmed) {
 function renderHealth(device, dimmed) {
   if (!device) return;
 
-  // CPU
   if (device.cpu_pct === null || device.cpu_pct === undefined) {
     ui.healthCpu.hidden = true;
   } else {
@@ -376,7 +548,6 @@ function renderHealth(device, dimmed) {
     ui.healthCpu.classList.toggle('hot', pct >= 90);
   }
 
-  // Memory
   if (device.memory_pct === null || device.memory_pct === undefined) {
     ui.healthMem.hidden = true;
   } else {
@@ -388,7 +559,6 @@ function renderHealth(device, dimmed) {
     ui.healthMem.classList.toggle('hot', pct >= 95);
   }
 
-  // Temperature
   if (device.temp_c === null || device.temp_c === undefined) {
     ui.healthTemp.hidden = true;
   } else {
@@ -398,7 +568,6 @@ function renderHealth(device, dimmed) {
     ui.healthTemp.classList.toggle('hot', device.temp_c >= 75);
   }
 
-  // Fan
   if (device.fan_rpm === null || device.fan_rpm === undefined) {
     ui.healthFan.hidden = true;
   } else {
@@ -406,13 +575,82 @@ function renderHealth(device, dimmed) {
     ui.valFan.textContent = dimmed ? '–' : `${device.fan_rpm} RPM`;
   }
 
-  // Uptime
   if (!device.uptime_s || device.uptime_s <= 0) {
     ui.healthUptime.hidden = true;
   } else {
     ui.healthUptime.hidden = false;
     ui.valUptime.textContent = dimmed ? '–' : formatUptime(device.uptime_s);
   }
+}
+
+function rerenderDevicesEverywhere() {
+  updateDevicesBadge();
+  if (app.state && app.selectedId !== null) {
+    const ports = app.state.ports || [];
+    const sel = ports.find((p) => p.id === app.selectedId);
+    if (sel) renderDetailDevices(sel, getLagMap(ports));
+    renderTable(ports, getLagMap(ports), getLagIds(ports), isDimmed());
+  }
+  renderAllDevices();
+}
+
+function updateDevicesBadge() {
+  const unnamed = app.devices.filter((d) => !d.name).length;
+  ui.tabDevicesUnnamed.hidden = !app.dbAvailable || unnamed === 0;
+  ui.tabDevicesUnnamed.textContent = `${unnamed} unnamed`;
+  const online = app.devices.filter((d) => d.online).length;
+  ui.devicesCount.textContent = app.devicesLoaded
+    ? `${online} online · ${app.devices.length} total${unnamed > 0 ? ` · ${unnamed} unnamed` : ''}`
+    : 'Loading…';
+}
+
+function renderDetailDevices(port, lagMap) {
+  if (!app.dbAvailable || !app.devicesLoaded) {
+    ui.detailDevicesBox.hidden = true;
+    return;
+  }
+  ui.detailDevicesBox.hidden = false;
+  const { list, groupLabel } = devicesForPort(app.devices, port, lagMap);
+  ui.detailDevicesNote.textContent = groupLabel
+    ? `Shared on group ${groupLabel} (${list.length})`
+    : list.length === 1
+      ? '1 device'
+      : `${list.length} devices`;
+  renderPortDevices(ui.detailDevicesList, list, {
+    editor,
+    refMs: app.lastGoodAt,
+    rerender: rerenderDevicesEverywhere,
+  });
+}
+
+function renderAllDevices() {
+  if (!app.dbAvailable) return;
+  updateDevicesBadge();
+  renderDevicesTable(ui.devicesBody, ui.devicesEmpty, app.devices, {
+    query: app.devQuery,
+    filter: app.devFilter,
+    editor,
+    refMs: app.lastGoodAt,
+    rerender: rerenderDevicesEverywhere,
+    onSelectPort: (portId) => {
+      selectPort(portId, true);
+    },
+  });
+}
+
+function renderUsage() {
+  if (!app.dbAvailable || !app.state) return;
+  renderUsageView({
+    usageData: app.usage,
+    ports: app.state.ports || [],
+    lagIds: getLagIds(app.state.ports || []),
+    sortMode: app.usageSort,
+    summaryEl: ui.usageSummary,
+    sinceEl: ui.usageSince,
+    tbody: ui.usageBody,
+    emptyEl: ui.usageEmpty,
+    onSelectPort: (portId) => selectPort(portId, true),
+  });
 }
 
 function renderDetail(p, lagMap, lagIds, dimmed) {
@@ -455,6 +693,8 @@ function renderDetail(p, lagMap, lagIds, dimmed) {
 
   ui.detailRx.textContent = dimmed ? '–' : formatBps(p.rx_bps);
   ui.detailTx.textContent = dimmed ? '–' : formatBps(p.tx_bps);
+
+  renderDetailDevices(p, lagMap);
 }
 
 function renderLAGs(ports, lagIds, dimmed) {
@@ -543,7 +783,6 @@ function renderLAGs(ports, lagIds, dimmed) {
     }
   }
 
-  // Remove stale cards
   for (const [id, refs] of app.lagNodes.entries()) {
     if (!alive.has(id)) {
       refs.card.remove();
@@ -632,9 +871,11 @@ function renderTable(ports, lagMap, lagIds, dimmed) {
   const activeCount = physical.filter((p) => p.up).length;
   const visible = app.showFree ? physical.slice() : physical.filter((p) => p.up);
 
+  ui.tabPortsCount.textContent = String(activeCount);
   ui.portsCount.textContent = app.showFree
     ? `${activeCount} active · ${physical.length} total`
     : `${activeCount} active`;
+  ui.thDevice.hidden = !app.dbAvailable;
 
   if (app.sortMode === 'traffic') {
     visible.sort((a, b) => {
@@ -651,7 +892,6 @@ function renderTable(ports, lagMap, lagIds, dimmed) {
   ui.portsEmpty.hidden = visible.length > 0;
   const visibleIds = new Set(visible.map((p) => p.id));
 
-  // Remove hidden rows from DOM (keep spark buffers for instant return!)
   for (const [id, refs] of app.rowNodes.entries()) {
     if (!visibleIds.has(id)) {
       refs.tr.remove();
@@ -659,7 +899,6 @@ function renderTable(ports, lagMap, lagIds, dimmed) {
     }
   }
 
-  // Upsert rows in exact sorted order without tearing down existing nodes
   let cursor = ui.portsBody.firstChild;
   for (const p of visible) {
     let refs = app.rowNodes.get(p.id);
@@ -713,6 +952,13 @@ function createPortRow(id) {
   const alias = document.createElement('span');
   alias.className = 'alias-text';
   tdAlias.appendChild(alias);
+
+  // Device summary
+  const tdDevice = document.createElement('td');
+  tdDevice.className = 'td-device';
+  const deviceText = document.createElement('span');
+  deviceText.className = 'port-device-text';
+  tdDevice.appendChild(deviceText);
 
   // Speed
   const tdSpeed = document.createElement('td');
@@ -781,7 +1027,7 @@ function createPortRow(id) {
   discWrap.append(discTotal, discHour);
   tdDisc.appendChild(discWrap);
 
-  tr.append(tdPort, tdAlias, tdSpeed, tdRx, tdTx, tdSpark, tdErr, tdDisc);
+  tr.append(tdPort, tdAlias, tdDevice, tdSpeed, tdRx, tdTx, tdSpark, tdErr, tdDisc);
   return {
     tr,
     dot,
@@ -789,6 +1035,8 @@ function createPortRow(id) {
     slowChip,
     lagChip,
     alias,
+    tdDevice,
+    deviceText,
     speed,
     rxText,
     rxFill,
@@ -828,6 +1076,14 @@ function updatePortRow(refs, p, lagMap, lagIds, dimmed) {
   refs.alias.textContent = p.alias || (!p.admin_up ? 'Disabled' : !p.up ? '—' : '');
   refs.alias.title = p.alias || '';
 
+  refs.tdDevice.hidden = !app.dbAvailable;
+  if (app.dbAvailable) {
+    const sum = portDeviceSummary(app.devices, p, lagMap);
+    refs.deviceText.textContent = sum.text;
+    refs.deviceText.className = `port-device-text${sum.count === 0 ? ' is-empty' : sum.count > 1 ? ' is-count' : ''}`;
+    refs.deviceText.title = sum.groupLabel ? `On ${sum.groupLabel}` : '';
+  }
+
   refs.speed.textContent = p.up ? formatSpeed(p.speed_mbps) : '–';
   refs.speed.className = `speed-val ${!p.up ? 'off' : isSlowRJ45(p) ? 'slow' : ''}`;
 
@@ -862,6 +1118,42 @@ function updatePortRow(refs, p, lagMap, lagIds, dimmed) {
   }
 }
 
+async function fetchDevices() {
+  if (!app.dbAvailable) return;
+  app.lastDevicesFetch = Date.now();
+  try {
+    const res = await fetch('api/devices', { cache: 'no-store' });
+    if (res.status === 503) {
+      markDbUnavailable();
+      return;
+    }
+    if (!res.ok) return;
+    const data = await res.json();
+    app.devices = Array.isArray(data.devices) ? data.devices : [];
+    app.devicesLoaded = true;
+    rerenderDevicesEverywhere();
+  } catch {
+    // Keep existing devices quietly; SSE banner handles real outages
+  }
+}
+
+async function fetchUsage() {
+  if (!app.dbAvailable) return;
+  app.lastUsageFetch = Date.now();
+  try {
+    const res = await fetch('api/usage', { cache: 'no-store' });
+    if (res.status === 503) {
+      markDbUnavailable();
+      return;
+    }
+    if (!res.ok) return;
+    app.usage = await res.json();
+    if (app.activeTab === 'usage') renderUsage();
+  } catch {
+    // Keep existing usage quietly
+  }
+}
+
 function connect() {
   if (app.es) app.es.close();
   const es = new EventSource('api/events');
@@ -879,7 +1171,6 @@ function connect() {
   es.onerror = () => {
     app.connected = false;
     renderAll();
-    // EventSource auto-reconnects unless the browser closed it permanently.
     if (es.readyState === EventSource.CLOSED) {
       setTimeout(() => {
         if (app.es === es) connect();
@@ -896,4 +1187,13 @@ setInterval(() => {
   connect();
 }, 5000);
 
+// Refresh devices every 30 s and usage every 60 s while tab is visible.
+setInterval(() => {
+  if (document.hidden || !app.dbAvailable) return;
+  if (Date.now() - app.lastDevicesFetch >= 30_000) fetchDevices();
+  if (Date.now() - app.lastUsageFetch >= 60_000) fetchUsage();
+}, 15_000);
+
 connect();
+fetchDevices();
+fetchUsage();

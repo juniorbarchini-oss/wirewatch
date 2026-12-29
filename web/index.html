@@ -44,6 +44,11 @@
       <span id="alert-last" class="alert-last"></span>
     </div>
 
+    <div id="warning-banner" class="warning-banner" role="status" hidden>
+      <strong class="warning-label">Warning</strong>
+      <span id="warning-message"></span>
+    </div>
+
     <main class="main">
       <section class="summary-bar" aria-label="Switch summary and health">
         <div class="summary-group" id="traffic-summary">
@@ -95,11 +100,11 @@
         <div class="panel-head">
           <div class="panel-head-left">
             <h2 id="chassis-heading" class="panel-title">Front Panel</h2>
-            <span id="chassis-sub" class="panel-sub">Select a port for 1-hour live history</span>
+            <span id="chassis-sub" class="panel-sub">Select a port for traffic history and devices</span>
           </div>
           <div class="direction-key" aria-label="Traffic direction legend">
-            <span class="dir-item"><span class="dir-swatch swatch-rx"></span><strong>RX</strong> into switch</span>
-            <span class="dir-item"><span class="dir-swatch swatch-tx"></span><strong>TX</strong> out to device</span>
+            <span class="dir-item"><span class="dir-swatch swatch-rx"></span><strong>RX</strong> into switch (upload)</span>
+            <span class="dir-item"><span class="dir-swatch swatch-tx"></span><strong>TX</strong> out to device (download)</span>
           </div>
         </div>
 
@@ -134,22 +139,43 @@
             </div>
           </div>
 
-          <div class="detail-readouts">
-            <div class="readout readout-rx">
-              <span class="readout-label">RX into switch</span>
-              <span id="detail-rx" class="readout-value">–</span>
-              <span id="detail-rx-peak" class="readout-peak">peak –</span>
-            </div>
-            <div class="readout readout-tx">
-              <span class="readout-label">TX out to device</span>
-              <span id="detail-tx" class="readout-value">–</span>
-              <span id="detail-tx-peak" class="readout-peak">peak –</span>
+          <div class="detail-right">
+            <div class="detail-readouts">
+              <div class="readout readout-rx">
+                <span class="readout-label">RX into switch</span>
+                <span id="detail-rx" class="readout-value">–</span>
+                <span id="detail-rx-peak" class="readout-peak">peak –</span>
+              </div>
+              <div class="readout readout-tx">
+                <span class="readout-label">TX out to device</span>
+                <span id="detail-tx" class="readout-value">–</span>
+                <span id="detail-tx-peak" class="readout-peak">peak –</span>
+              </div>
             </div>
           </div>
         </div>
 
+        <div class="chart-toolbar">
+          <div class="seg-group range-group" role="group" aria-label="Chart time range">
+            <button type="button" class="seg-btn range-btn" data-range="1h" aria-pressed="true">1h</button>
+            <button type="button" class="seg-btn range-btn" data-range="24h" aria-pressed="false">24h</button>
+            <button type="button" class="seg-btn range-btn" data-range="7d" aria-pressed="false">7d</button>
+            <button type="button" class="seg-btn range-btn" data-range="30d" aria-pressed="false">30d</button>
+            <button type="button" class="seg-btn range-btn" data-range="1y" aria-pressed="false">1y</button>
+          </div>
+          <span id="chart-meta-note" class="chart-meta-note"></span>
+        </div>
+
         <div class="chart-wrap" id="chart-wrap">
           <div id="chart-status" class="chart-status" hidden>Loading history…</div>
+        </div>
+
+        <div id="detail-devices-box" class="detail-devices-box" hidden>
+          <div class="detail-devices-head">
+            <h3 class="detail-devices-title">Connected devices</h3>
+            <span id="detail-devices-note" class="panel-sub"></span>
+          </div>
+          <div id="detail-devices-list" class="detail-devices-list"></div>
         </div>
       </section>
 
@@ -163,41 +189,131 @@
         <div id="lag-grid" class="lag-grid"></div>
       </section>
 
-      <section class="panel table-panel" aria-labelledby="ports-heading">
-        <div class="panel-head table-head-bar">
-          <div class="panel-head-left">
-            <h2 id="ports-heading" class="panel-title">Ports</h2>
-            <span id="ports-count" class="panel-sub">0 active</span>
+      <section class="panel table-panel" aria-label="Ports, devices, and usage">
+        <div class="workspace-tabs" role="tablist" aria-label="Workspace views">
+          <button type="button" id="tab-ports" class="ws-tab" role="tab" aria-selected="true" aria-controls="view-ports">
+            Ports <span id="tab-ports-count" class="tab-badge">0</span>
+          </button>
+          <button type="button" id="tab-devices" class="ws-tab" role="tab" aria-selected="false" aria-controls="view-devices">
+            Devices <span id="tab-devices-unnamed" class="tab-badge tab-badge-warn" hidden>0</span>
+          </button>
+          <button type="button" id="tab-usage" class="ws-tab" role="tab" aria-selected="false" aria-controls="view-usage">
+            Usage
+          </button>
+        </div>
+
+        <!-- TAB 1: PORTS -->
+        <div id="view-ports" role="tabpanel" aria-labelledby="tab-ports">
+          <div class="panel-head table-head-bar">
+            <div class="panel-head-left">
+              <h2 id="ports-heading" class="panel-title">Live Ports</h2>
+              <span id="ports-count" class="panel-sub">0 active</span>
+            </div>
+
+            <div class="table-controls">
+              <div class="seg-group" role="group" aria-label="Sort ports">
+                <button type="button" id="sort-traffic" class="seg-btn" aria-pressed="true">Traffic</button>
+                <button type="button" id="sort-port" class="seg-btn" aria-pressed="false">Port</button>
+              </div>
+              <button type="button" id="toggle-free" class="toggle-btn" aria-pressed="false">
+                Show free
+              </button>
+            </div>
           </div>
 
-          <div class="table-controls">
-            <div class="seg-group" role="group" aria-label="Sort ports">
-              <button type="button" id="sort-traffic" class="seg-btn" aria-pressed="true">Traffic</button>
-              <button type="button" id="sort-port" class="seg-btn" aria-pressed="false">Port</button>
-            </div>
-            <button type="button" id="toggle-free" class="toggle-btn" aria-pressed="false">
-              Show free
-            </button>
+          <div class="ports-table-wrap">
+            <table class="ports-table">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-port">Port</th>
+                  <th scope="col" class="col-alias">Alias</th>
+                  <th scope="col" class="col-device" id="th-device">Device</th>
+                  <th scope="col" class="col-speed">Speed</th>
+                  <th scope="col" class="col-rate">RX (In)</th>
+                  <th scope="col" class="col-rate">TX (Out)</th>
+                  <th scope="col" class="col-spark">Trend</th>
+                  <th scope="col" class="col-fault">Errors</th>
+                  <th scope="col" class="col-fault">Discards</th>
+                </tr>
+              </thead>
+              <tbody id="ports-body"></tbody>
+            </table>
+            <div id="ports-empty" class="empty-state" hidden>No ports with link.</div>
           </div>
         </div>
 
-        <div class="ports-table-wrap">
-          <table class="ports-table">
-            <thead>
-              <tr>
-                <th scope="col" class="col-port">Port</th>
-                <th scope="col" class="col-alias">Alias</th>
-                <th scope="col" class="col-speed">Speed</th>
-                <th scope="col" class="col-rate">RX (In)</th>
-                <th scope="col" class="col-rate">TX (Out)</th>
-                <th scope="col" class="col-spark">Trend</th>
-                <th scope="col" class="col-fault">Errors</th>
-                <th scope="col" class="col-fault">Discards</th>
-              </tr>
-            </thead>
-            <tbody id="ports-body"></tbody>
-          </table>
-          <div id="ports-empty" class="empty-state" hidden>No ports with link.</div>
+        <!-- TAB 2: DEVICES -->
+        <div id="view-devices" role="tabpanel" aria-labelledby="tab-devices" hidden>
+          <div class="panel-head table-head-bar">
+            <div class="panel-head-left">
+              <h2 class="panel-title">All Devices</h2>
+              <span id="devices-count" class="panel-sub">–</span>
+            </div>
+
+            <div class="table-controls dev-controls">
+              <input type="search" id="dev-search" class="dev-search" placeholder="Search name, MAC, IP, port…" aria-label="Search devices">
+              <div class="seg-group" role="group" aria-label="Filter devices">
+                <button type="button" class="seg-btn dev-filter-btn" data-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="seg-btn dev-filter-btn" data-filter="unnamed" aria-pressed="false">Unnamed</button>
+                <button type="button" class="seg-btn dev-filter-btn" data-filter="online" aria-pressed="false">Online</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ports-table-wrap">
+            <table class="devices-table">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-dev-status">Status</th>
+                  <th scope="col" class="col-dev-name">Name</th>
+                  <th scope="col" class="col-dev-mac">MAC</th>
+                  <th scope="col" class="col-dev-ip">IP</th>
+                  <th scope="col" class="col-dev-port">Port</th>
+                  <th scope="col" class="col-dev-act"></th>
+                </tr>
+              </thead>
+              <tbody id="devices-body"></tbody>
+            </table>
+            <div id="devices-empty" class="empty-state" hidden>No devices recorded yet.</div>
+          </div>
+        </div>
+
+        <!-- TAB 3: USAGE -->
+        <div id="view-usage" role="tabpanel" aria-labelledby="tab-usage" hidden>
+          <div class="panel-head table-head-bar">
+            <div class="panel-head-left">
+              <h2 class="panel-title">Data Usage</h2>
+              <span id="usage-since" class="panel-sub">–</span>
+            </div>
+
+            <div class="table-controls">
+              <span class="usage-dir-note"><span class="u-tx">↓ Down</span> = TX to device · <span class="u-rx">↑ Up</span> = RX from device</span>
+              <div class="seg-group" role="group" aria-label="Sort usage">
+                <button type="button" class="seg-btn usage-sort-btn" data-sort="month" aria-pressed="true">Month</button>
+                <button type="button" class="seg-btn usage-sort-btn" data-sort="today" aria-pressed="false">Today</button>
+                <button type="button" class="seg-btn usage-sort-btn" data-sort="last_month" aria-pressed="false">Last mo</button>
+                <button type="button" class="seg-btn usage-sort-btn" data-sort="port" aria-pressed="false">Port</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="usage-summary" class="usage-summary"></div>
+
+          <div class="ports-table-wrap">
+            <table class="usage-table">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-u-port">Port</th>
+                  <th scope="col" class="col-u-alias">Alias</th>
+                  <th scope="col" class="col-u-bucket">Today (↓ / ↑)</th>
+                  <th scope="col" class="col-u-bucket">This Month (↓ / ↑)</th>
+                  <th scope="col" class="col-u-bucket">Last Month (↓ / ↑)</th>
+                </tr>
+              </thead>
+              <tbody id="usage-body"></tbody>
+            </table>
+            <div id="usage-empty" class="empty-state" hidden>No usage recorded yet.</div>
+          </div>
         </div>
       </section>
     </main>

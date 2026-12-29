@@ -26,6 +26,16 @@ export function formatBpsShort(bps) {
   return `${Math.round(bps)}`;
 }
 
+export function formatBytes(bytes) {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '–';
+  if (bytes === 0) return '0 B';
+  if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(bytes >= 1e13 ? 1 : 2)} TB`;
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(bytes >= 1e11 ? 0 : bytes >= 1e10 ? 1 : 2)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(bytes >= 1e8 ? 0 : 1)} MB`;
+  if (bytes >= 1e3) return `${(bytes / 1e3).toFixed(bytes >= 1e5 ? 0 : 1)} KB`;
+  return `${Math.round(bytes)} B`;
+}
+
 export function pickAxisUnit(maxBps) {
   if (!Number.isFinite(maxBps) || maxBps <= 0) return UNITS[2];
   for (const u of UNITS) {
@@ -64,6 +74,42 @@ export function formatTime(ms) {
   return d.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+export function formatDateTimeSec(sec) {
+  if (!sec || sec <= 0) return '–';
+  const d = new Date(sec * 1000);
+  const opts = {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  };
+  if (d.getFullYear() !== new Date().getFullYear()) {
+    opts.year = 'numeric';
+  }
+  return d.toLocaleString([], opts);
+}
+
+export function formatDayISO(iso) {
+  if (!iso) return '';
+  const parts = iso.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return iso;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return d.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+export function formatRelativeSec(sec, refMs) {
+  if (!sec || sec <= 0) return 'never';
+  const base = refMs && refMs > 0 ? refMs : Date.now();
+  const diff = Math.max(0, Math.floor(base / 1000 - sec));
+  if (diff < 90) return 'just now';
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  const days = Math.floor(diff / 86400);
+  if (days < 30) return `${days}d ago`;
+  return new Date(sec * 1000).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 export function formatAge(ms) {
   if (!ms || ms <= 0) return 'never';
   const secs = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -97,4 +143,8 @@ export function portState(port) {
   if (!port.up) return 'down';
   if (isSlowRJ45(port)) return 'slow';
   return 'up';
+}
+
+export function deviceDisplayName(d) {
+  return d.name || d.router_name || d.mac;
 }

@@ -69,7 +69,12 @@ func main() {
 	if c.Alerts.Webhook != "" && len(c.Alerts.Ports) > 0 && !waiting && !*simulated {
 		place, _ := time.LoadLocation(c.Timezone) // Load checked it
 		a := alerts.New(c.Alerts, filepath.Join(filepath.Dir(*path), "alerts.json"), place, time.Now())
-		go a.Run(ctx, m.State)
+		told := make(chan struct{})
+		go func() {
+			defer close(told)
+			a.Run(ctx, m.State)
+		}()
+		defer func() { <-told }()
 	}
 	done := make(chan struct{})
 	if waiting {

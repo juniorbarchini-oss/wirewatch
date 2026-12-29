@@ -9,13 +9,10 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/juniorbarchini-oss/wirewatch/internal/monitor"
 )
-
-var client = &http.Client{Timeout: 10 * time.Second}
 
 // Run checks every few seconds until ctx ends.
 func (a *Alerts) Run(ctx context.Context, state func() monitor.State) {
@@ -34,13 +31,15 @@ func (a *Alerts) Run(ctx context.Context, state func() monitor.State) {
 			asked = time.Now()
 			hosts, err := quiet(ctx, a.c.QuietURL)
 			tell("asking who is off on purpose", err)
-			a.Quiet(time.Now(), hosts)
+			if err == nil {
+				a.Quiet(time.Now(), hosts)
+			}
 		}
 		a.Check(time.Now(), state())
 		if len(a.Queue) > 0 && time.Since(tried) >= 30*time.Second {
 			err := a.Send(func(text string) error { return post(ctx, a.c.Webhook, text) })
 			tell("telling Discord", err)
-			if err != nil {
+			if err != nil && !errors.Is(err, errRejected) {
 				tried = time.Now()
 			}
 		}
@@ -54,35 +53,47 @@ func (a *Alerts) Run(ctx context.Context, state func() monitor.State) {
 
 func quiet(ctx context.Context, address string) ([]string, error) {
 	var answer struct {
-		Hosts []string `json:"hosts"`
+		Hosts *[]string `json:"hosts"`
 	}
 	r, err := http.NewRequestWithContext(ctx, "GET", address, nil)
 	if err != nil {
-		return nil, hide(err)
+		return nil, errAddress
 	}
-	err = do(r, &answer)
-	return answer.Hosts, err
+	if err := do(r, &answer); err != nil {
+		return nil, err
+	}
+	if answer.Hosts == nil {
+		return nil, errors.New("the answer has no hosts")
+	}
+	return *answer.Hosts, nil
 }
 
 func post(ctx context.Context, webhook, text string) error {
 	data, _ := json.Marshal(map[string]any{"username": "Wirewatch", "content": text, "allowed_mentions": map[string]any{"parse": []string{}}})
 	r, err := http.NewRequestWithContext(ctx, "POST", webhook, bytes.NewReader(data))
 	if err != nil {
-		return hide(err)
+		return errAddress
 	}
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("User-Agent", "Wirewatch")
-	return do(r, nil)
+	err = do(r, nil)
+	if err == status(http.StatusBadRequest) {
+		return errRejected
+	}
+	return err
 }
 
+// do asks without following redirects. Its errors never have the address, because the one of Discord is a secret.
 func do(r *http.Request, answer any) error {
-	res, err := client.Do(r)
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	res, err := http.DefaultTransport.RoundTrip(r.WithContext(ctx))
 	if err != nil {
-		return hide(err)
+		return err
 	}
 	defer res.Body.Close()
 	if res.StatusCode/100 != 2 {
-		return fmt.Errorf("the answer was %s", res.Status)
+		return status(res.StatusCode)
 	}
 	if answer == nil {
 		return nil
@@ -90,11 +101,8 @@ func do(r *http.Request, answer any) error {
 	return json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(answer)
 }
 
-// hide takes the address out of an error, because the one of Discord is a secret.
-func hide(err error) error {
-	var u *url.Error
-	if errors.As(err, &u) {
-		return u.Err
-	}
-	return err
-}
+type status int
+
+func (s status) Error() string { return fmt.Sprintf("the answer was %d", int(s)) }
+
+var errAddress = errors.New("the address is not valid")

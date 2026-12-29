@@ -73,6 +73,8 @@ Every port in the list tells when a group has fewer links than it should, when a
 there are 10 errors or more in an hour. Something must last 2 minutes to be told, and 2 minutes to be over. After a start,
 and after a host leaves the answer of `quiet_url`, there are 10 minutes for everything to come back.
 
+While `quiet_url` does not answer, its last good answer counts.
+
 Messages wait if there is no internet. If the problem is over by then, you get one message with when it started and ended.
 
 ## Why 2 seconds

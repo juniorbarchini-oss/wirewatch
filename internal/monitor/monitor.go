@@ -21,6 +21,9 @@ const (
 	// When a link changes, its speed and whether it is disabled are asked for at once, and again when it has settled.
 	detailsGap  = 5 * time.Second
 	settleAfter = 10 * time.Second
+	// But a link that comes and goes must not load the switch.
+	maxEarly    = 4
+	earlyWindow = 5 * time.Minute
 )
 
 // State is the whole picture sent to the browser in every cycle.
@@ -89,6 +92,8 @@ type Monitor struct {
 	details Details
 	asked   time.Time // last time the details were asked for
 	changed time.Time // last time a link changed, zero when nothing is left to ask about it
+	early   []time.Time
+	stale   map[int]bool // ports whose link changed after the details were read
 	meters  map[int]*meter.Meter
 	last    Traffic // the reading before this one
 	history map[int][]point
@@ -104,6 +109,7 @@ func New(src Source, interval time.Duration, version string, demo bool) *Monitor
 		history: map[int][]point{},
 		faults:  map[int][]faults{},
 		subs:    map[chan []byte]bool{},
+		stale:   map[int]bool{},
 	}
 }
 
@@ -213,7 +219,14 @@ func (m *Monitor) due(now time.Time) bool {
 	if m.changed.IsZero() || since < detailsGap {
 		return false
 	}
-	return m.asked.Before(m.changed) || now.Sub(m.changed) >= settleAfter
+	for len(m.early) > 0 && now.Sub(m.early[0]) > earlyWindow {
+		m.early = m.early[1:]
+	}
+	if len(m.early) >= maxEarly || !m.asked.Before(m.changed) && now.Sub(m.changed) < settleAfter {
+		return false
+	}
+	m.early = append(m.early, now)
+	return true
 }
 
 func (m *Monitor) readDetails(ctx context.Context) error {
@@ -238,6 +251,7 @@ func (m *Monitor) readDetails(ctx context.Context) error {
 	defer m.mu.Unlock()
 	now := time.Now()
 	m.details = d
+	clear(m.stale)
 	present := map[int]bool{}
 	for _, p := range d.Ports {
 		present[p.ID] = true
@@ -277,6 +291,7 @@ func (m *Monitor) applyTraffic(t Traffic) {
 	for id, c := range t.Ports {
 		if before, found := m.last.Ports[id]; found && before.Up != c.Up {
 			m.changed = time.Now()
+			m.stale[id] = true
 		}
 	}
 	m.last = t
@@ -310,7 +325,10 @@ func (m *Monitor) applyTraffic(t Traffic) {
 			x.Reset()
 			s.RX, s.TX = new(float64), new(float64)
 		default:
-			s.Up, s.Speed = true, p.Speed
+			s.Up, s.AdminUp = true, true // it has link, so it is not disabled
+			if !m.stale[p.ID] {
+				s.Speed = p.Speed
+			}
 			if rx, tx, ok := x.Add(t.At, c.In, c.Out); ok {
 				s.RX, s.TX = &rx, &tx
 			}

@@ -223,3 +223,39 @@ func TestLinkChangeIsNoticed(t *testing.T) {
 		t.Fatal("not noticed")
 	}
 }
+
+func TestUnstableLinkDoesNotLoadTheSwitch(t *testing.T) {
+	_, m, step := setup()
+	step(0)
+	start, reads := time.Now(), 0
+	m.asked = start
+	for at := start; at.Before(start.Add(5 * time.Minute)); at = at.Add(2 * time.Second) {
+		m.changed = at
+		if m.due(at) {
+			m.asked = at
+			reads++
+		}
+	}
+	if reads > 10+maxEarly {
+		t.Fatalf("%d readings of the details in 5 minutes", reads)
+	}
+}
+
+func TestLinkThatComesBackHasNoOldDetails(t *testing.T) {
+	f, m, step := setup()
+	f.details.Ports[0].AdminUp = false
+	step(0)
+	m.last.Ports[1] = Counters{}
+	f.broken = errors.New("no answer")
+	step(0)
+	step(0)
+	if p := m.State().Ports[0]; !p.Up || !p.AdminUp || p.Speed != 0 {
+		t.Fatalf("%+v", p)
+	}
+	f.broken, m.asked = nil, time.Time{}
+	step(0)
+	step(0)
+	if p := m.State().Ports[0]; p.Speed != 1000 {
+		t.Fatalf("%+v", p)
+	}
+}

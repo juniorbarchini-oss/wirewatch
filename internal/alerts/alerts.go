@@ -21,6 +21,8 @@ const (
 	manyFails = 10               // errors in an hour
 	slowest   = 1000             // Mbit/s
 	maxQueue  = 50
+	longest   = 1900             // Discord takes 2000 characters
+	blind     = 30 * time.Second // without readings for longer than this, what was being counted starts again
 )
 
 // Port is one that matters.
@@ -62,13 +64,15 @@ type Alerts struct {
 	started time.Time
 	checked bool                 // the names of the ports in the settings
 	pending map[string]*alert    // wrong, but not for long enough
-	quiet   map[string]time.Time // last time each host was in the quiet list
+	quiet   map[string]bool      // off on purpose, by the last good answer
+	left    map[string]time.Time // when each host left that list
+	seen    time.Time            // last good picture of the switch
 	saved
 }
 
 // New reads what was going on before a restart. An empty path keeps nothing.
 func New(c Config, path string, place *time.Location, now time.Time) *Alerts {
-	a := &Alerts{c: c, path: path, place: place, started: now, pending: map[string]*alert{}, quiet: map[string]time.Time{}}
+	a := &Alerts{c: c, path: path, place: place, started: now, pending: map[string]*alert{}, quiet: map[string]bool{}, left: map[string]time.Time{}}
 	if path != "" {
 		data, err := os.ReadFile(path)
 		if err == nil {
@@ -82,22 +86,60 @@ func New(c Config, path string, place *time.Location, now time.Time) *Alerts {
 	if a.Active == nil {
 		a.Active = map[string]*alert{}
 	}
+	for key, x := range a.Active {
+		if x == nil {
+			log.Printf("the alert from before %q is lost", key)
+			delete(a.Active, key)
+		} else {
+			x.Clear = time.Time{} // nobody was looking
+		}
+	}
 	return a
 }
 
-// Quiet says which hosts are off on purpose.
+// Quiet says which hosts are off on purpose. Call it only with a good answer: until the next one, this is what counts.
 func (a *Alerts) Quiet(now time.Time, hosts []string) {
+	list := map[string]bool{}
 	for _, h := range hosts {
-		a.quiet[strings.ToLower(h)] = now
+		list[strings.ToLower(h)] = true
+	}
+	for h := range a.quiet {
+		if !list[h] {
+			a.left[h] = now
+		}
+	}
+	a.quiet = list
+}
+
+func (a *Alerts) silenced(now time.Time, host string) bool {
+	host = strings.ToLower(host)
+	at, found := a.left[host]
+	return host != "" && (a.quiet[host] || found && now.Sub(at) < settle)
+}
+
+// restart forgets how long the things that start with prefix have been wrong or fine.
+func (a *Alerts) restart(prefix string) {
+	for key := range a.pending {
+		if strings.HasPrefix(key, prefix) {
+			delete(a.pending, key)
+		}
+	}
+	for key, x := range a.Active {
+		if strings.HasPrefix(key, prefix) {
+			x.Clear = time.Time{}
+		}
 	}
 }
 
 // Check compares one picture of the switch with the one before.
 func (a *Alerts) Check(now time.Time, s monitor.State) {
-	if !s.OK { // nothing is known, so nothing can be counted
-		clear(a.pending)
+	if !s.OK { // nothing is known
 		return
 	}
+	if now.Sub(a.seen) > blind {
+		a.restart("")
+	}
+	a.seen = now
 	changed := false
 	seen := map[string]bool{}
 	for _, p := range s.Ports {
@@ -105,14 +147,18 @@ func (a *Alerts) Check(now time.Time, s monitor.State) {
 		if !found {
 			continue
 		}
-		wrong := problems(p, c, s.Ports)
-		at, silenced := a.quiet[strings.ToLower(c.Host)]
-		waiting := now.Sub(a.started) < settle || c.Host != "" && silenced && now.Sub(at) < settle
+		seen[p.Name] = true
+		if unknown(p) {
+			a.restart(p.Name + " ")
+			continue
+		}
+		wrong, unsure := problems(p, c, s.Ports)
+		waiting := now.Sub(a.started) < settle || a.silenced(now, c.Host)
 		for _, rule := range []string{"down", "links", "speed", "errors"} {
 			key := p.Name + " " + rule
-			seen[key] = true
-			if !p.Up && (rule == "links" || rule == "speed") {
-				continue // not fixed, only impossible to tell
+			if unsure && (rule == "links" || rule == "speed") {
+				a.restart(key) // not fixed, only impossible to tell
+				continue
 			}
 			changed = a.follow(now, key, label(p, c), wrong[rule], waiting) || changed
 		}
@@ -120,15 +166,19 @@ func (a *Alerts) Check(now time.Time, s monitor.State) {
 	if !a.checked {
 		a.checked = true
 		for name := range a.c.Ports {
-			if !seen[name+" down"] {
+			if !seen[name] {
 				log.Printf("alerts: the switch has no port called %s", name)
 			}
 		}
 	}
-	for key := range a.Active { // no longer watched, or the port is gone
-		if !seen[key] {
+	for key, x := range a.Active {
+		name, _, _ := strings.Cut(key, " ")
+		if _, watched := a.c.Ports[name]; !watched {
 			delete(a.Active, key)
+			a.Queue = slices.DeleteFunc(a.Queue, func(m message) bool { return m.Key == key })
 			changed = true
+		} else if !seen[name] { // the switch does not show it now
+			x.Clear = time.Time{}
 		}
 	}
 	if changed {
@@ -179,22 +229,41 @@ func (a *Alerts) end(key, label string, x *alert) {
 
 func (a *Alerts) add(m message) {
 	log.Print(m.Text)
+	if r := []rune(m.Text); len(r) > longest {
+		m.Text = string(r[:longest]) + "…"
+	}
 	a.Queue = append(a.Queue, m)
 	if len(a.Queue) > maxQueue {
+		log.Printf("too many messages waiting, this one is lost: %s", a.Queue[0].Text)
 		a.Queue = a.Queue[len(a.Queue)-maxQueue:]
 	}
 }
 
-// Send delivers what waits, in order, and stops at the first failure.
+// errRejected means that this message will never be taken, but others may be.
+var errRejected = errors.New("Discord does not take this message")
+
+// next is the first message that can go, or -1. The start of something that looks fine by now, or that was not
+// looked at again after a restart, stays: it may end up in one message with its end.
+func (a *Alerts) next() int {
+	return slices.IndexFunc(a.Queue, func(m message) bool {
+		x := a.Active[m.Key]
+		return x == nil || a.checked && x.Clear.IsZero()
+	})
+}
+
+// Send delivers one message, so that a slow Discord does not stop the checks.
 func (a *Alerts) Send(post func(text string) error) error {
-	for len(a.Queue) > 0 {
-		if err := post(a.Queue[0].Text); err != nil {
-			return err
-		}
-		a.Queue = a.Queue[1:]
-		a.save()
+	i := a.next()
+	if i < 0 {
+		return nil
 	}
-	return nil
+	err := post(a.Queue[i].Text)
+	if err != nil && !errors.Is(err, errRejected) {
+		return err
+	}
+	a.Queue = slices.Delete(a.Queue, i, i+1)
+	a.save()
+	return err
 }
 
 func (a *Alerts) save() {
@@ -202,7 +271,11 @@ func (a *Alerts) save() {
 		return
 	}
 	data, _ := json.Marshal(a.saved)
-	err := os.WriteFile(a.path+".new", data, 0o600)
+	f, err := os.OpenFile(a.path+".new", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err == nil {
+		_, err = f.Write(data)
+		err = errors.Join(err, f.Sync(), f.Close()) // the power may go at any time
+	}
 	if err == nil {
 		err = os.Rename(a.path+".new", a.path)
 	}
@@ -237,9 +310,13 @@ func label(p monitor.PortS, c Port) string {
 	return p.Name
 }
 
-// problems says what is wrong with a port, by rule.
-func problems(p monitor.PortS, c Port, all []monitor.PortS) map[string]string {
-	wrong := map[string]string{}
+// unknown is a port that was missing in the last answer: without link the traffic is 0, not empty.
+func unknown(p monitor.PortS) bool { return !p.Up && p.RX == nil }
+
+// problems says what is wrong with a port, by rule, and if there is no telling about its links.
+func problems(p monitor.PortS, c Port, all []monitor.PortS) (wrong map[string]string, unsure bool) {
+	wrong = map[string]string{}
+	unsure = !p.Up
 	links := []monitor.PortS{p}
 	if p.Kind == "lag" {
 		links = nil
@@ -260,6 +337,8 @@ func problems(p monitor.PortS, c Port, all []monitor.PortS) map[string]string {
 		var missing, slow []string
 		for _, x := range links {
 			switch {
+			case unknown(x):
+				unsure = true
 			case !x.Up && !x.AdminUp:
 				missing = append(missing, x.Name+" is disabled on the switch")
 			case !x.Up:
@@ -278,5 +357,5 @@ func problems(p monitor.PortS, c Port, all []monitor.PortS) map[string]string {
 	if p.ErrorsHour >= manyFails {
 		wrong["errors"] = "errors are growing"
 	}
-	return wrong
+	return wrong, unsure
 }

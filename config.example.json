@@ -1,0 +1,9 @@
+{
+  "interval": 2,
+  "switch": {
+    "address": "192.0.2.10",
+    "user": "monitor",
+    "auth_password": "change-me",
+    "priv_password": "change-me-too"
+  }
+}

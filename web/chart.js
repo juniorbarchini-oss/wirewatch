@@ -194,11 +194,14 @@ export class PortChart {
           font: '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
           grid: { show: true, stroke: COLOR_GRID, width: 1, dash: [3, 4] },
           ticks: { show: true, stroke: COLOR_GRID, size: 4 },
-          space: 64,
+          space: 80,
           values: (_u, vals) =>
             vals.map((v) => {
               const d = new Date(v * 1000);
-              return d.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit' });
+              const time = { hour12: false, hour: '2-digit', minute: '2-digit' };
+              // With little history the lines are closer than a minute.
+              if (vals.length > 1 && vals[1] - vals[0] < 60) time.second = '2-digit';
+              return d.toLocaleTimeString([], time);
             }),
         },
         {

@@ -19,7 +19,7 @@ network monitor made for hundreds of devices is too much.
 ## Try it without a switch
 
 ```bash
-docker run --rm -p 8080:8080 ghcr.io/juniorbarchini-oss/wirewatch -demo
+docker run --rm -p 8080:8080 ghcr.io/juniorbarchini-oss/wirewatch wirewatch -demo
 ```
 
 Open `http://localhost:8080`.

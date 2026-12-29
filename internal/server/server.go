@@ -94,7 +94,7 @@ func (s *site) history(w http.ResponseWriter, id int, span string) {
 		}
 	}
 	old, err := s.store.History(name, span, time.Now())
-	if err != nil {
+	if err != nil && span != "1h" {
 		fail(w, err)
 		return
 	}
@@ -103,7 +103,7 @@ func (s *site) history(w http.ResponseWriter, id int, span string) {
 		return
 	}
 	// The program may have started a moment ago: what came before is in the database, by the minute.
-	before := monitor.History{}
+	before := monitor.History{} // or stays empty if the database failed
 	for i, t := range old.T {
 		if len(live.T) == 0 || t+60 <= live.T[0] {
 			before.T, before.RX, before.TX = append(before.T, t), append(before.RX, old.RX[i]), append(before.TX, old.TX[i])

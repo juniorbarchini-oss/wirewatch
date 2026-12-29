@@ -37,7 +37,8 @@ const (
 	lagKey        = "1.2.840.10006.300.43.1.2.1.1.5"  // on the N-Series, the id of the group it is configured in
 	lagOf         = "1.2.840.10006.300.43.1.2.1.1.13" // the group it is working in, 0 while it is down
 
-	addresses = "1.3.6.1.2.1.17.7.1.2.2.1.2" // port of each address, by VLAN and address
+	bridgePorts = "1.3.6.1.2.1.17.1.4.1.2"     // the port id of each bridge port
+	addresses   = "1.3.6.1.2.1.17.7.1.2.2.1.2" // bridge port of each address, by VLAN and address
 
 	// Dell N-Series
 	dell      = "1.3.6.1.4.1.674.10895.5000.2.6132.1.1."
@@ -251,18 +252,34 @@ func (s *Switch) Details(ctx context.Context) (monitor.Details, error) {
 			d.Health.Fan = &slow
 		}
 		if list, err := s.client.BulkWalkAll(addresses); err == nil {
-			d.MACs = map[int][]string{}
-			for _, v := range list {
-				id, mac := int(number(v)), address(v.Name)
-				if mac != "" && slices.Contains(ids, id) && !slices.Contains(d.MACs[id], mac) {
-					d.MACs[id] = append(d.MACs[id], mac)
+			bridge := map[int]int{}
+			if list, err := s.client.BulkWalkAll(bridgePorts); err == nil {
+				for _, v := range list {
+					bridge[last(v.Name)] = int(number(v))
 				}
 			}
+			d.MACs = byPort(list, bridge, ids)
 		}
 		s.ports = ids
 		return nil
 	})
 	return d, err
+}
+
+// byPort groups the addresses by port id. One that is in several VLANs counts once, on the first port.
+func byPort(list []gosnmp.SnmpPDU, bridge map[int]int, ids []int) map[int][]string {
+	macs, seen := map[int][]string{}, map[string]bool{}
+	for _, v := range list {
+		id, mac := int(number(v)), address(v.Name)
+		if known, found := bridge[id]; found {
+			id = known
+		}
+		if mac != "" && !seen[mac] && slices.Contains(ids, id) {
+			seen[mac] = true
+			macs[id] = append(macs[id], mac)
+		}
+	}
+	return macs
 }
 
 // address reads the MAC address in the last six numbers of an OID.

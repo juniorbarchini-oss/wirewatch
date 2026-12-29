@@ -88,6 +88,7 @@ func TestRename(t *testing.T) {
 		"other site":     {mac, `{"name":"x"}`, "cross-site", 403},
 		"unknown":        {"02:00:00:00:00:FF", `{"name":"x"}`, "same-origin", 404},
 		"not an address": {"x", `{"name":"x"}`, "same-origin", 400},
+		"no name":        {mac, `{}`, "same-origin", 400},
 		"not JSON":       {mac, `x`, "same-origin", 400},
 		"too long":       {mac, `{"name":"` + strings.Repeat("a", 41) + `"}`, "same-origin", 400},
 		"control":        {mac, `{"name":"a\u0000b"}`, "same-origin", 400},

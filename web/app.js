@@ -139,7 +139,10 @@ const app = {
   lastUsageFetch: 0,
 };
 
+let renames = 0; // a list asked for before a rename can come after it, with the old name
+
 const editor = new DeviceEditorController(async (mac, name) => {
+  renames++;
   try {
     const res = await fetch(`api/devices/${encodeURIComponent(mac)}`, {
       method: 'PUT',
@@ -147,6 +150,7 @@ const editor = new DeviceEditorController(async (mac, name) => {
       body: JSON.stringify({ name }),
     });
     if (res.status === 204) {
+      renames++;
       const target = app.devices.find((d) => d.mac === mac);
       if (target) target.name = name;
       // Re-sort consistently with server naming precedence
@@ -1121,6 +1125,7 @@ function updatePortRow(refs, p, lagMap, lagIds, dimmed) {
 async function fetchDevices() {
   if (!app.dbAvailable) return;
   app.lastDevicesFetch = Date.now();
+  const before = renames;
   try {
     const res = await fetch('api/devices', { cache: 'no-store' });
     if (res.status === 503) {
@@ -1129,6 +1134,7 @@ async function fetchDevices() {
     }
     if (!res.ok) return;
     const data = await res.json();
+    if (renames !== before) return;
     app.devices = Array.isArray(data.devices) ? data.devices : [];
     app.devicesLoaded = true;
     rerenderDevicesEverywhere();

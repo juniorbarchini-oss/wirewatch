@@ -14,12 +14,13 @@ import (
 const (
 	keepMinutes = 30 * 24 * time.Hour
 	keepHours   = 366 * 24 * time.Hour
+	keepPending = 60 * 60             // seconds of history that wait in memory if the disk fails
 	keepUnnamed = 30 * 24 * time.Hour // devices without a name that are gone, such as phones that change address
 )
 
 const schema = `
 CREATE TABLE IF NOT EXISTS ports (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
-CREATE TABLE IF NOT EXISTS minutes (port INTEGER, t INTEGER, rx REAL, tx REAL, rx_max REAL, tx_max REAL, PRIMARY KEY (port, t)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS minutes (port INTEGER, t INTEGER, rx REAL, tx REAL, rx_max REAL, tx_max REAL, n INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (port, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS hours   (port INTEGER, t INTEGER, rx REAL, tx REAL, rx_max REAL, tx_max REAL, PRIMARY KEY (port, t)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS usage (day TEXT, port INTEGER, rx INTEGER, tx INTEGER, PRIMARY KEY (day, port)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS counters (port INTEGER PRIMARY KEY, rx TEXT, tx TEXT, boot INTEGER);
@@ -42,6 +43,11 @@ type sum struct {
 type counter struct {
 	in, out uint64
 	boot    int64
+	uptime  time.Duration // 0 if it comes from the disk
+}
+
+type sumKey struct {
+	minute, port int64
 }
 
 type usageKey struct {
@@ -56,7 +62,7 @@ type Store struct {
 	mu       sync.Mutex
 	ports    map[string]int64
 	minute   int64 // the one being added up, Unix seconds
-	sums     map[int64]*sum
+	sums     map[sumKey]*sum
 	counters map[int64]counter
 	moved    map[usageKey][2]uint64
 	failed   error // of the last time it wrote, until one goes well
@@ -69,7 +75,7 @@ func Open(path string, zone *time.Location) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, zone: zone, ports: map[string]int64{}, sums: map[int64]*sum{}, counters: map[int64]counter{}, moved: map[usageKey][2]uint64{}}
+	s := &Store{db: db, zone: zone, ports: map[string]int64{}, sums: map[sumKey]*sum{}, counters: map[int64]counter{}, moved: map[usageKey][2]uint64{}}
 	if err := s.load(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -147,21 +153,24 @@ func (s *Store) Add(at time.Time, uptime time.Duration, list []Reading) error {
 		if err != nil {
 			return err
 		}
+		now := counter{r.In, r.Out, boot, uptime}
 		if before, found := s.counters[id]; found {
-			in, out := moved(before.in, r.In, boot > before.boot+60), moved(before.out, r.Out, boot > before.boot+60)
+			again := restarted(before, now, at)
+			in, out := moved(before.in, r.In, again), moved(before.out, r.Out, again)
 			if in > 0 || out > 0 {
 				k := usageKey{day, id}
 				s.moved[k] = [2]uint64{s.moved[k][0] + in, s.moved[k][1] + out}
 			}
 		}
-		s.counters[id] = counter{r.In, r.Out, boot}
+		s.counters[id] = now
 		if r.RX == nil || r.TX == nil {
 			continue
 		}
-		a := s.sums[id]
+		k := sumKey{s.minute, id}
+		a := s.sums[k]
 		if a == nil {
 			a = &sum{}
-			s.sums[id] = a
+			s.sums[k] = a
 		}
 		a.rx, a.tx, a.n = a.rx+*r.RX, a.tx+*r.TX, a.n+1
 		a.rxMax, a.txMax = max(a.rxMax, *r.RX), max(a.txMax, *r.TX)
@@ -169,13 +178,25 @@ func (s *Store) Add(at time.Time, uptime time.Duration, list []Reading) error {
 	return s.failed
 }
 
+// restarted tells if the switch started again between two readings, which puts its counters at zero.
+func restarted(before, now counter, at time.Time) bool {
+	const wrap = 1 << 32 / 100 // seconds: after 497 days the uptime goes back to zero by itself
+	if at.Unix()-before.boot >= wrap {
+		return false
+	}
+	if before.uptime > 0 { // both seen by this process: the clock of the computer does not matter
+		return now.uptime < before.uptime
+	}
+	return now.boot > before.boot+60
+}
+
 // moved is how many bytes went by between two readings, also if the program was off in between.
 func moved(before, now uint64, restarted bool) uint64 {
 	switch {
-	case now >= before:
-		return now - before
 	case restarted: // everything it has now is from after the restart
 		return now
+	case now >= before:
+		return now - before
 	}
 	return 0
 }
@@ -186,11 +207,16 @@ func (s *Store) flush() error {
 		return err
 	}
 	defer tx.Rollback()
-	for id, a := range s.sums {
+	for k, a := range s.sums {
+		if k.minute < s.minute-keepPending {
+			delete(s.sums, k)
+			continue
+		}
 		n := float64(a.n)
 		// The same minute can come twice when the program restarts.
-		if _, err := tx.Exec(`INSERT INTO minutes VALUES (?,?,?,?,?,?) ON CONFLICT DO UPDATE SET rx=(rx+excluded.rx)/2, tx=(tx+excluded.tx)/2,
-			rx_max=max(rx_max,excluded.rx_max), tx_max=max(tx_max,excluded.tx_max)`, id, s.minute, a.rx/n, a.tx/n, a.rxMax, a.txMax); err != nil {
+		if _, err := tx.Exec(`INSERT INTO minutes VALUES (?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET
+			rx=(rx*n+excluded.rx*excluded.n)/(n+excluded.n), tx=(tx*n+excluded.tx*excluded.n)/(n+excluded.n), n=n+excluded.n,
+			rx_max=max(rx_max,excluded.rx_max), tx_max=max(tx_max,excluded.tx_max)`, k.port, k.minute, a.rx/n, a.tx/n, a.rxMax, a.txMax, a.n); err != nil {
 			return err
 		}
 	}
@@ -436,7 +462,7 @@ func (s *Store) Fill(now time.Time, ports []string, speed func(port string, t in
 				table, step = "minutes", 600
 			}
 			rx, out := speed(name, t)
-			if _, err := tx.Exec(`INSERT OR REPLACE INTO `+table+` VALUES (?,?,?,?,?,?)`, id, t, rx, out, rx*1.4, out*1.4); err != nil {
+			if _, err := tx.Exec(`INSERT OR REPLACE INTO `+table+` (port, t, rx, tx, rx_max, tx_max) VALUES (?,?,?,?,?,?)`, id, t, rx, out, rx*1.4, out*1.4); err != nil {
 				return err
 			}
 			day := time.Unix(t, 0).In(s.zone).Format(time.DateOnly)

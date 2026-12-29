@@ -2,3 +2,5 @@
 config.json
 *.tar
 /data/
+*.db
+*.db-*

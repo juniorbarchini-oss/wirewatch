@@ -43,6 +43,17 @@ export class DeviceEditorController {
     return !!this.editing && this.editing.scope === scope;
   }
 
+  /* What an editor on screen looks like. If it is the same, a refresh leaves it alone. */
+  key() {
+    const ed = this.editing;
+    return ed ? JSON.stringify([ed.scope, ed.mac, ed.saving, ed.error]) : '';
+  }
+
+  onScreen(container, devices) {
+    const el = container.querySelector('.dev-editor');
+    return !!el && !!this.editing && el.dataset.key === this.key() && devices.some((d) => d.mac === this.editing.mac);
+  }
+
   start(scope, device, rerender) {
     this.editing = {
       scope,
@@ -72,7 +83,7 @@ export class DeviceEditorController {
     ed.error = '';
     rerender();
     const res = await this.onRename(ed.mac, trimmed);
-    if (!this.editing || this.editing.mac !== ed.mac || this.editing.scope !== ed.scope) return;
+    if (this.editing !== ed) return; // cancelled, or another one is open
     if (res.ok) {
       this.editing = null;
     } else {
@@ -87,6 +98,7 @@ export function buildInlineEditor(editor, scope, device, rerender) {
   const ed = editor.editing;
   const wrap = document.createElement('div');
   wrap.className = 'dev-editor';
+  wrap.dataset.key = editor.key();
 
   const row = document.createElement('div');
   row.className = 'dev-editor-row';
@@ -158,7 +170,7 @@ export function buildInlineEditor(editor, scope, device, rerender) {
 
 export function renderPortDevices(container, devices, { editor, refMs, rerender }) {
   // Never clobber an active inline input during background refreshes
-  if (editor.isEditingScope('detail') && container.querySelector('.dev-input')) {
+  if (editor.onScreen(container, devices || [])) {
     return;
   }
 
@@ -255,7 +267,7 @@ export function renderPortDevices(container, devices, { editor, refMs, rerender 
 
 export function renderDevicesTable(tbody, emptyEl, devices, { query, filter, editor, refMs, rerender, onSelectPort }) {
   // Never replace the active inline editor mid-typing
-  if (editor.isEditingScope('list') && tbody.querySelector('.dev-input')) {
+  if (editor.onScreen(tbody, devices || [])) {
     return;
   }
 

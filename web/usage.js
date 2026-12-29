@@ -51,9 +51,6 @@ export function renderUsageView({
     const lbl = document.createElement('span');
     lbl.className = 'stat-label';
     lbl.textContent = `${label} · all ports`;
-    const big = document.createElement('span');
-    big.className = 'usage-total-sum mono';
-    big.textContent = formatBytes(bucket.rx + bucket.tx);
     const split = document.createElement('div');
     split.className = 'usage-total-split mono';
     const dn = document.createElement('span');
@@ -63,7 +60,7 @@ export function renderUsageView({
     up.className = 'u-rx';
     up.textContent = `↑ ${formatBytes(bucket.rx)}`;
     split.append(dn, up);
-    card.append(lbl, big, split);
+    card.append(lbl, split);
     summaryEl.appendChild(card);
   }
 
@@ -75,7 +72,8 @@ export function renderUsageView({
     return (u.month?.rx || 0) + (u.month?.tx || 0);
   };
 
-  const rows = physical.filter((p) => p.up || metric(p) > 0);
+  const active = (u) => !!u && [u.today, u.month, u.last_month].some((b) => (b?.rx || 0) + (b?.tx || 0) > 0);
+  const rows = physical.filter((p) => p.up || active(byId.get(p.id)));
   if (sortMode === 'port') {
     rows.sort((a, b) => a.id - b.id);
   } else {

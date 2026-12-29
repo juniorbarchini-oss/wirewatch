@@ -74,6 +74,62 @@ func TestSwitchRestart(t *testing.T) {
 	}
 }
 
+// The new counters can already be over the old ones.
+func TestSwitchRestartWithMoreTraffic(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	at := time.Date(2026, 3, 10, 12, 0, 0, 0, zone)
+	for name, reopen := range map[string]bool{"running": false, "after being off": true} {
+		s := open(t, path+name)
+		s.Add(at, time.Hour, reading(100, 1))
+		if reopen {
+			s.Close()
+			s = open(t, path+name)
+		}
+		s.Add(at.Add(5*time.Minute), 4*time.Minute, reading(160, 1))
+		if list, _, _ := s.Usage(at.Add(5 * time.Minute)); list["Gi1/0/1"].Today.RX != 160 {
+			t.Error(name, list["Gi1/0/1"])
+		}
+		s.Close()
+	}
+}
+
+func TestNotARestart(t *testing.T) {
+	at := time.Date(2026, 3, 10, 12, 0, 0, 0, zone)
+	const limit = (1 << 32 / 100) * time.Second
+	for name, c := range map[string]struct {
+		uptime, later time.Duration
+		after         time.Duration
+	}{
+		"the clock jumped":       {time.Hour, time.Hour, time.Hour + 2*time.Second},
+		"the uptime came around": {limit - time.Second, 2 * time.Second, time.Second},
+	} {
+		s := open(t, filepath.Join(t.TempDir(), "db"))
+		s.Add(at, c.uptime, reading(1_000_000, 1))
+		s.Add(at.Add(c.later), c.after, reading(1_000_100, 1))
+		if list, _, _ := s.Usage(at.Add(c.later)); list["Gi1/0/1"].Today.RX != 100 {
+			t.Error(name, list["Gi1/0/1"])
+		}
+		s.Close()
+	}
+}
+
+func TestSameMinuteTwice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	at := time.Date(2026, 3, 10, 12, 0, 0, 0, zone)
+	s := open(t, path)
+	for i := range 9 {
+		s.Add(at.Add(time.Duration(i)*time.Second), time.Hour, reading(0, 100))
+	}
+	s.Close()
+	s = open(t, path)
+	defer s.Close()
+	s.Add(at.Add(30*time.Second), time.Hour, reading(0, 0))
+	s.Add(at.Add(time.Minute), time.Hour, reading(0, 0))
+	if h, err := s.History("Gi1/0/1", "1h", at.Add(time.Minute)); err != nil || *h.RX[0] != 90 {
+		t.Fatal(err, *h.RX[0])
+	}
+}
+
 func TestDaysAreLocal(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "db"))
 	defer s.Close()
@@ -140,13 +196,17 @@ func TestAFailureIsRemembered(t *testing.T) {
 	s.Add(at, time.Hour, reading(0, 1))
 	s.db.Exec(`ALTER TABLE minutes RENAME TO away`)
 	for i := range 3 { // not only in the reading that tried to write
-		if err := s.Add(at.Add(time.Minute+time.Duration(i)*2*time.Second), time.Hour, reading(10, 1)); err == nil {
+		if err := s.Add(at.Add(time.Minute+time.Duration(i)*2*time.Second), time.Hour, reading(10, 5)); err == nil {
 			t.Fatal("the failure was forgotten at reading", i)
 		}
 	}
 	s.db.Exec(`ALTER TABLE away RENAME TO minutes`)
 	if err := s.Add(at.Add(2*time.Minute), time.Hour, reading(20, 1)); err != nil {
 		t.Fatal(err)
+	}
+	h, err := s.History("Gi1/0/1", "1h", at.Add(2*time.Minute))
+	if err != nil || len(h.T) != 2 || *h.RX[0] != 1 || *h.RX[1] != 5 { // each minute keeps its own
+		t.Fatal(err, h.T)
 	}
 	if list, _, _ := s.Usage(at.Add(2 * time.Minute)); list["Gi1/0/1"].Today.RX != 20 {
 		t.Fatal("lost what moved while it could not write", list["Gi1/0/1"])

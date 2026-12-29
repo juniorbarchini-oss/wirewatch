@@ -65,13 +65,13 @@ func (s *site) devices(w http.ResponseWriter, _ *http.Request) {
 func (s *site) rename(w http.ResponseWriter, r *http.Request) {
 	mac := strings.ToUpper(r.PathValue("mac"))
 	var body struct {
-		Name string `json:"name"`
+		Name *string `json:"name"`
 	}
-	if !macAddress.MatchString(mac) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body) != nil {
+	if !macAddress.MatchString(mac) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body) != nil || body.Name == nil {
 		http.Error(w, "not a valid request", http.StatusBadRequest)
 		return
 	}
-	name := strings.TrimSpace(body.Name)
+	name := strings.TrimSpace(*body.Name)
 	if utf8.RuneCountInString(name) > maxName || strings.ContainsFunc(name, unicode.IsControl) {
 		http.Error(w, "the name can have up to 40 characters", http.StatusBadRequest)
 		return

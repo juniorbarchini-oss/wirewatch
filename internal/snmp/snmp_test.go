@@ -49,3 +49,13 @@ func TestAddress(t *testing.T) {
 		t.Fatal(mac)
 	}
 }
+
+func TestByPort(t *testing.T) {
+	row := func(vlan, end string, port int) gosnmp.SnmpPDU {
+		return gosnmp.SnmpPDU{Name: "." + addresses + "." + vlan + ".2.0.0.0.0." + end, Type: gosnmp.Integer, Value: port}
+	}
+	got := byPort([]gosnmp.SnmpPDU{row("1", "1", 5), row("2", "1", 6), row("1", "2", 6), row("1", "3", 99)}, map[int]int{5: 1, 6: 2}, []int{1, 2})
+	if len(got) != 2 || len(got[1]) != 1 || len(got[2]) != 1 || got[2][0] != "02:00:00:00:00:02" {
+		t.Fatal(got)
+	}
+}

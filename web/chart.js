@@ -83,6 +83,7 @@ export class PortChart {
   }
 
   async fetchAndRender(portId, range, silent) {
+    this.abort?.abort();
     const controller = new AbortController();
     this.abort = controller;
     const isLive = range === '1h';

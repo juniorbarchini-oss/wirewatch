@@ -3,9 +3,9 @@ package meter
 
 import "time"
 
-// Window is how far back a speed looks. Switches refresh their counters every couple of seconds, so the
-// difference between two close readings jumps up and down even when the traffic is steady.
-const Window = 6 * time.Second
+// Window is how far back a speed looks. Switches refresh their counters every couple of seconds, and not in step
+// with the readings: two close readings can hold two refreshes or three, which looks like a jump of 30 %.
+const Window = 9 * time.Second
 
 type sample struct {
 	at      time.Time
@@ -45,7 +45,27 @@ func (m *Meter) Add(at time.Time, in, out uint64, maxGap time.Duration) (rx, tx 
 		return 0, 0, false
 	}
 	m.samples = append(m.samples[:0], m.samples[base:]...)
-	first := m.samples[0]
-	secs := at.Sub(first.at).Seconds()
-	return float64(in-first.in) * 8 / secs, float64(out-first.out) * 8 / secs, true
+	rx, tx = slope(m.samples)
+	return rx, tx, true
+}
+
+// slope is the line that best fits the readings (least squares). Unlike comparing the first with the last,
+// one late refresh moves it little.
+func slope(list []sample) (rx, tx float64) {
+	first := list[0]
+	var sumT, sumIn, sumOut float64
+	for _, s := range list {
+		sumT += s.at.Sub(first.at).Seconds()
+		sumIn += float64(s.in - first.in)
+		sumOut += float64(s.out - first.out)
+	}
+	n := float64(len(list))
+	var spread float64
+	for _, s := range list {
+		dt := s.at.Sub(first.at).Seconds() - sumT/n
+		spread += dt * dt
+		rx += dt * (float64(s.in-first.in) - sumIn/n)
+		tx += dt * (float64(s.out-first.out) - sumOut/n)
+	}
+	return max(0, rx*8/spread), max(0, tx*8/spread)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 )
@@ -33,14 +34,14 @@ func setup() (*fake, *Monitor, func(in uint64)) {
 
 func TestSpeedAndGroup(t *testing.T) {
 	_, m, step := setup()
-	for i := range 4 {
+	for i := range 5 {
 		step(uint64(i) * 3_000_000)
 	}
 	s := m.State()
 	if !s.OK || !m.Healthy() || len(s.Ports) != 2 {
 		t.Fatalf("%+v", s)
 	}
-	if p := s.Ports[0]; p.RX == nil || *p.RX != 8e6 || p.Speed != 1000 {
+	if p := s.Ports[0]; p.RX == nil || math.Abs(*p.RX-8e6) > 1 || p.Speed != 1000 {
 		t.Fatalf("%+v", p)
 	}
 	if g := s.Ports[1]; len(g.Members) != 1 || g.Members[0] != 1 {
@@ -50,7 +51,7 @@ func TestSpeedAndGroup(t *testing.T) {
 
 func TestFailureLeavesAGap(t *testing.T) {
 	f, m, step := setup()
-	for i := range 4 {
+	for i := range 5 {
 		step(uint64(i) * 1000)
 	}
 	good := m.State().At
@@ -68,7 +69,7 @@ func TestFailureLeavesAGap(t *testing.T) {
 
 func TestSwitchRestart(t *testing.T) {
 	f, m, step := setup()
-	for i := range 4 {
+	for i := range 5 {
 		step(uint64(i) * 1000)
 	}
 	f.traffic.Uptime = 0

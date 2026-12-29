@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 282" fill="none" role="img" aria-label="Lab mark">
+  <!-- Orbital rings (monochrome, inspired by logo-mark.svg) -->
+  <g transform="translate(210 122)" stroke="#191512" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="0" cy="0" rx="108" ry="37" transform="rotate(-30)"/>
+    <ellipse cx="0" cy="0" rx="108" ry="37" transform="rotate(30)"/>
+    <ellipse cx="0" cy="0" rx="37" ry="108"/>
+
+    <!-- Orbital nodes -->
+    <circle cx="0" cy="-108" r="7.5" fill="#191512" stroke="none"/>
+    <circle cx="-93.5" cy="54" r="7.5" fill="#191512" stroke="none"/>
+    <circle cx="93.5" cy="54" r="7.5" fill="#191512" stroke="none"/>
+
+    <!-- House silhouette -->
+    <path d="M-46 -6 L0 -46 L46 -6" stroke-width="4.5"/>
+    <rect x="-34" y="-12" width="68" height="60" rx="5" stroke-width="4"/>
+
+    <!-- Rack units -->
+    <rect x="-24" y="-2" width="48" height="12" rx="2.5" stroke-width="2.4"/>
+    <rect x="-24" y="15" width="48" height="12" rx="2.5" stroke-width="2.4"/>
+    <rect x="-24" y="32" width="48" height="8.5" rx="2" stroke-width="2.4"/>
+
+    <!-- Status LED dots -->
+    <circle cx="15" cy="4" r="2.2" fill="#191512" stroke="none"/>
+    <circle cx="8" cy="4" r="2.2" fill="#191512" stroke="none"/>
+    <circle cx="15" cy="21" r="2.2" fill="#191512" stroke="none"/>
+    <circle cx="8" cy="21" r="2.2" fill="#191512" stroke="none"/>
+  </g>
+
+  <!-- Terminal tagline -->
+  <text x="210" y="262" text-anchor="middle" fill="#191512"
+        font-family="'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+        font-size="14" font-weight="600" letter-spacing="1.6">&gt; PROMPT • BUILD • DEPLOY • REPEAT_</text>
+</svg>

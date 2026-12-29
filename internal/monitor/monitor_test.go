@@ -79,6 +79,38 @@ func TestSwitchRestart(t *testing.T) {
 	}
 }
 
+func TestMissingReadingLeavesAGap(t *testing.T) {
+	f, m, step := setup()
+	for i := range 5 {
+		step(uint64(i) * 1000)
+	}
+	late := f.traffic
+	late.At, late.Uptime = late.At.Add(9*time.Second), late.Uptime+9*time.Second
+	late.Ports = map[int]Counters{1: {90_000_000, 0, true}}
+	f.traffic = late
+	m.Cycle(context.Background())
+	if m.State().Ports[0].RX != nil {
+		t.Fatal("gave a speed across a missing reading")
+	}
+}
+
+func TestQuietSwitch(t *testing.T) {
+	_, m, step := setup()
+	for i := range 5 {
+		step(uint64(i) * 1000)
+	}
+	step(4000) // not refreshed yet: the speed stays
+	if p := m.State().Ports[0]; p.RX == nil || *p.RX == 0 {
+		t.Fatalf("%+v", p)
+	}
+	for range 4 {
+		step(4000)
+	}
+	if p := m.State().Ports[0]; p.RX == nil || *p.RX != 0 {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestErrorsOfTheLastHour(t *testing.T) {
 	f, m, step := setup()
 	step(0)

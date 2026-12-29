@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -80,8 +81,8 @@ type Monitor struct {
 	state   State
 	details Details
 	loaded  time.Time // last good details
-	uptime  time.Duration
 	meters  map[int]*meter.Meter
+	last    Traffic // the reading before this one
 	history map[int][]point
 	faults  map[int][]faults
 	subs    map[chan []byte]bool
@@ -193,14 +194,16 @@ func (m *Monitor) readDetails(ctx context.Context) error {
 func (m *Monitor) applyTraffic(t Traffic) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if t.Uptime < m.uptime {
+	restarted := t.Uptime < m.last.Uptime
+	if restarted {
 		log.Print("the switch restarted")
-		for _, x := range m.meters {
-			x.Reset()
-		}
 		m.loaded = time.Unix(0, 0) // names, speeds and groups may be others now
 	}
-	m.uptime = t.Uptime
+	// After a restart or a missing reading there is no telling how many refreshes went by: start again.
+	if restarted || t.At.Sub(m.last.At) > m.interval*3/2 {
+		m.restart()
+	}
+	m.last = t
 
 	members := map[int][]int{}
 	for _, p := range m.details.Ports {
@@ -225,10 +228,10 @@ func (m *Monitor) applyTraffic(t Traffic) {
 			}
 			x := m.meters[p.ID]
 			if x == nil {
-				x = &meter.Meter{}
+				x = &meter.Meter{Interval: m.interval}
 				m.meters[p.ID] = x
 			}
-			if rx, tx, ok := x.Add(t.At, c.In, c.Out, 3*m.interval+time.Second); ok {
+			if rx, tx, ok := x.Add(t.At, c.In, c.Out); ok {
 				s.RX, s.TX = &rx, &tx
 			}
 		}
@@ -239,6 +242,15 @@ func (m *Monitor) applyTraffic(t Traffic) {
 	m.state.Ports = ports
 	m.state.At = t.At.UnixMilli()
 	m.state.Device = Device{m.details.Name, m.details.Model, int64(t.Uptime / time.Second), m.details.Health}
+}
+
+func (m *Monitor) restart() {
+	for _, x := range m.meters {
+		x.Reset()
+	}
+	for i := range m.state.Ports {
+		m.state.Ports[i].RX, m.state.Ports[i].TX = nil, nil
+	}
 }
 
 // lose marks a moment without a reading: no speeds, and a gap in the graphs.
@@ -263,7 +275,9 @@ func (m *Monitor) remember(id int, p point) {
 func (m *Monitor) State() State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.state
+	s := m.state
+	s.Ports = slices.Clone(s.Ports)
+	return s
 }
 
 // History returns the last hour of a port, and false if there is no such port.

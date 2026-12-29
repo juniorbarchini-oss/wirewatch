@@ -28,7 +28,7 @@ var ErrNotConfigured = errors.New("no switch configured")
 
 // Load reads the file. Without a file, or without an address in it, it returns the defaults and ErrNotConfigured.
 func Load(path string) (Config, error) {
-	c := Config{Listen: ":8080", Interval: 3, Switch: Switch{Port: 161}}
+	c := Config{Listen: ":8080", Interval: 2, Switch: Switch{Port: 161}}
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return c, err

@@ -18,6 +18,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/juniorbarchini-oss/wirewatch/internal/alerts"
 	"github.com/juniorbarchini-oss/wirewatch/internal/config"
 	"github.com/juniorbarchini-oss/wirewatch/internal/demo"
 	"github.com/juniorbarchini-oss/wirewatch/internal/monitor"
@@ -27,7 +28,7 @@ import (
 	"github.com/juniorbarchini-oss/wirewatch/internal/store"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 //go:embed web
 var web embed.FS
@@ -64,6 +65,11 @@ func main() {
 	hosts := demo.Hosts
 	if !*simulated {
 		hosts = follow(ctx, c.HostsURL)
+	}
+	if c.Alerts.Webhook != "" && len(c.Alerts.Ports) > 0 && !waiting && !*simulated {
+		place, _ := time.LoadLocation(c.Timezone) // Load checked it
+		a := alerts.New(c.Alerts, filepath.Join(filepath.Dir(*path), "alerts.json"), place, time.Now())
+		go a.Run(ctx, m.State)
 	}
 	done := make(chan struct{})
 	if waiting {

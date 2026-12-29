@@ -17,6 +17,10 @@ import (
 const (
 	detailsEvery = 30 * time.Second
 	keep         = time.Hour
+
+	// When a link changes, its speed and whether it is disabled are asked for at once, and again when it has settled.
+	detailsGap  = 5 * time.Second
+	settleAfter = 10 * time.Second
 )
 
 // State is the whole picture sent to the browser in every cycle.
@@ -84,6 +88,7 @@ type Monitor struct {
 	state   State
 	details Details
 	asked   time.Time // last time the details were asked for
+	changed time.Time // last time a link changed, zero when nothing is left to ask about it
 	meters  map[int]*meter.Meter
 	last    Traffic // the reading before this one
 	history map[int][]point
@@ -187,7 +192,7 @@ func (m *Monitor) read(ctx context.Context) error {
 	}
 	m.applyTraffic(t)
 	m.store(t)
-	if time.Since(m.asked) >= detailsEvery {
+	if m.due(time.Now()) {
 		// The traffic is good, so a failure here only leaves the names from before and no health.
 		if err := m.readDetails(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("reading the details failed: %v", err)
@@ -199,8 +204,23 @@ func (m *Monitor) read(ctx context.Context) error {
 	return nil
 }
 
+// due tells if it is time to read the details.
+func (m *Monitor) due(now time.Time) bool {
+	since := now.Sub(m.asked)
+	if since >= detailsEvery {
+		return true
+	}
+	if m.changed.IsZero() || since < detailsGap {
+		return false
+	}
+	return m.asked.Before(m.changed) || now.Sub(m.changed) >= settleAfter
+}
+
 func (m *Monitor) readDetails(ctx context.Context) error {
 	m.asked = time.Now()
+	if m.asked.Sub(m.changed) >= settleAfter {
+		m.changed = time.Time{}
+	}
 	d, err := m.src.Details(ctx)
 	if err != nil {
 		return err
@@ -253,6 +273,11 @@ func (m *Monitor) applyTraffic(t Traffic) {
 	// After a restart or a missing reading there is no telling how many refreshes went by: start again.
 	if restarted || t.At.Sub(m.last.At) > m.interval*3/2 {
 		m.restart()
+	}
+	for id, c := range t.Ports {
+		if before, found := m.last.Ports[id]; found && before.Up != c.Up {
+			m.changed = time.Now()
+		}
 	}
 	m.last = t
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Alerts on Discord for the ports you choose: no link, a group with fewer links, a slow link, and errors that grow. One message when it starts and one when it ends.
+- Without internet the alerts wait, and tell when it happened.
+- No alerts for what is off on purpose, if you say where to ask (`alerts.quiet_url`).
+- When a link changes, its speed and whether it is disabled show at once, not up to 30 seconds later.
+
 ## 0.2.0
 
 - History on disk: the last hour, day, week, month or year of every port, with averages and peaks. It survives restarts and updates.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"time"
 )
 
 type Switch struct {
@@ -19,7 +20,9 @@ type Switch struct {
 
 type Config struct {
 	Listen   string `json:"listen"`
-	Interval int    `json:"interval"` // seconds between readings
+	Interval int    `json:"interval"`  // seconds between readings
+	Timezone string `json:"timezone"`  // when a day starts, such as America/Asuncion
+	HostsURL string `json:"hosts_url"` // where to ask for the names the router knows
 	Switch   Switch `json:"switch"`
 }
 
@@ -28,7 +31,7 @@ var ErrNotConfigured = errors.New("no switch configured")
 
 // Load reads the file. Without a file, or without an address in it, it returns the defaults and ErrNotConfigured.
 func Load(path string) (Config, error) {
-	c := Config{Listen: ":8080", Interval: 2, Switch: Switch{Port: 161}}
+	c := Config{Listen: ":8080", Interval: 2, Timezone: "UTC", Switch: Switch{Port: 161}}
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return c, err
@@ -46,6 +49,9 @@ func Load(path string) (Config, error) {
 	}
 	if c.Interval < 2 || c.Interval > 60 {
 		return c, fmt.Errorf("interval must be between 2 and 60 seconds, not %d", c.Interval)
+	}
+	if _, err := time.LoadLocation(c.Timezone); err != nil {
+		return c, fmt.Errorf("timezone: %w", err)
 	}
 	if c.Switch.Address == "" {
 		return c, ErrNotConfigured

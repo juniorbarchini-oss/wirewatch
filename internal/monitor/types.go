@@ -3,6 +3,8 @@ package monitor
 import (
 	"context"
 	"time"
+
+	"github.com/juniorbarchini-oss/wirewatch/internal/store"
 )
 
 // Counters is what is read of every port in each cycle.
@@ -45,6 +47,13 @@ type Details struct {
 	Model  string
 	Ports  []Port
 	Health Health
+	MACs   map[int][]string // addresses seen on each port, by port id
+}
+
+// Keeper stores what must survive a restart.
+type Keeper interface {
+	Add(at time.Time, uptime time.Duration, list []store.Reading) error
+	See(at time.Time, byPort map[string][]string) error
 }
 
 // Source is a switch, real or simulated.

@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +36,8 @@ const (
 	ifAlias       = "1.3.6.1.2.1.31.1.1.1.18"
 	lagKey        = "1.2.840.10006.300.43.1.2.1.1.5"  // on the N-Series, the id of the group it is configured in
 	lagOf         = "1.2.840.10006.300.43.1.2.1.1.13" // the group it is working in, 0 while it is down
+
+	addresses = "1.3.6.1.2.1.17.7.1.2.2.1.2" // port of each address, by VLAN and address
 
 	// Dell N-Series
 	dell      = "1.3.6.1.4.1.674.10895.5000.2.6132.1.1."
@@ -246,10 +250,36 @@ func (s *Switch) Details(ctx context.Context) (monitor.Details, error) {
 			}
 			d.Health.Fan = &slow
 		}
+		if list, err := s.client.BulkWalkAll(addresses); err == nil {
+			d.MACs = map[int][]string{}
+			for _, v := range list {
+				id, mac := int(number(v)), address(v.Name)
+				if mac != "" && slices.Contains(ids, id) && !slices.Contains(d.MACs[id], mac) {
+					d.MACs[id] = append(d.MACs[id], mac)
+				}
+			}
+		}
 		s.ports = ids
 		return nil
 	})
 	return d, err
+}
+
+// address reads the MAC address in the last six numbers of an OID.
+func address(oid string) string {
+	parts := strings.Split(oid, ".")
+	if len(parts) < 6 {
+		return ""
+	}
+	mac := make(net.HardwareAddr, 6)
+	for i, p := range parts[len(parts)-6:] {
+		n, err := strconv.ParseUint(p, 10, 8)
+		if err != nil {
+			return ""
+		}
+		mac[i] = byte(n)
+	}
+	return strings.ToUpper(mac.String())
 }
 
 func last(oid string) int {

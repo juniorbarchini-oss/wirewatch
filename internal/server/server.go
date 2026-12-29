@@ -1,4 +1,4 @@
-// Package server gives the web page and its data. Everything is read-only.
+// Package server gives the web page and its data. The only thing it can change is the name of a device.
 package server
 
 import (
@@ -10,9 +10,18 @@ import (
 	"time"
 
 	"github.com/juniorbarchini-oss/wirewatch/internal/monitor"
+	"github.com/juniorbarchini-oss/wirewatch/internal/router"
+	"github.com/juniorbarchini-oss/wirewatch/internal/store"
 )
 
-func New(m *monitor.Monitor, files fs.FS) http.Handler {
+type site struct {
+	monitor *monitor.Monitor
+	store   *store.Store // nil if the database could not be opened
+	hosts   func() map[string]router.Host
+}
+
+func New(m *monitor.Monitor, db *store.Store, hosts func() map[string]router.Host, files fs.FS) http.Handler {
+	s := &site{m, db, hosts}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -29,22 +38,78 @@ func New(m *monitor.Monitor, files fs.FS) http.Handler {
 			http.Error(w, "port must be a number", http.StatusBadRequest)
 			return
 		}
-		h, found := m.History(id)
-		if !found {
-			http.Error(w, "no such port", http.StatusNotFound)
-			return
-		}
-		send(w, h)
+		s.history(w, id, r.URL.Query().Get("range"))
 	})
+	stored := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if db == nil {
+				http.Error(w, "there is no database", http.StatusServiceUnavailable)
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("GET /api/devices", stored(s.devices))
+	mux.HandleFunc("PUT /api/devices/{mac}", stored(s.rename))
+	mux.HandleFunc("GET /api/usage", stored(s.usage))
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) { events(w, r, m) })
+	// A page of another site must not rename anything from the browser of somebody at home.
+	guarded := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-cache")
-		mux.ServeHTTP(w, r)
+		guarded.ServeHTTP(w, r)
 	})
+}
+
+// history gives the last hour from memory, reading by reading, and the rest from the database.
+func (s *site) history(w http.ResponseWriter, id int, span string) {
+	live, found := s.monitor.History(id)
+	if !found {
+		http.Error(w, "no such port", http.StatusNotFound)
+		return
+	}
+	if span == "" {
+		span = "1h"
+	}
+	if _, known := store.Ranges[span]; !known {
+		http.Error(w, "range must be 1h, 24h, 7d, 30d or 1y", http.StatusBadRequest)
+		return
+	}
+	if s.store == nil {
+		if span != "1h" {
+			http.Error(w, "there is no database", http.StatusServiceUnavailable)
+			return
+		}
+		send(w, live)
+		return
+	}
+	var name string
+	for _, p := range s.monitor.State().Ports {
+		if p.ID == id {
+			name = p.Name
+		}
+	}
+	old, err := s.store.History(name, span, time.Now())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if span != "1h" {
+		send(w, old)
+		return
+	}
+	// The program may have started a moment ago: what came before is in the database, by the minute.
+	before := monitor.History{}
+	for i, t := range old.T {
+		if len(live.T) == 0 || t+60 <= live.T[0] {
+			before.T, before.RX, before.TX = append(before.T, t), append(before.RX, old.RX[i]), append(before.TX, old.TX[i])
+		}
+	}
+	send(w, monitor.History{T: append(before.T, live.T...), RX: append(before.RX, live.RX...), TX: append(before.TX, live.TX...)})
 }
 
 func send(w http.ResponseWriter, v any) {

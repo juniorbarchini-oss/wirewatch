@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/juniorbarchini-oss/wirewatch/internal/monitor"
+	"github.com/juniorbarchini-oss/wirewatch/internal/router"
+	"github.com/juniorbarchini-oss/wirewatch/internal/store"
 )
 
 type link struct {
@@ -69,9 +71,9 @@ func (s *Switch) Details(context.Context) (monitor.Details, error) {
 	cpu, mem, temp, fan := 7+3*rand.Float64(), 81.0, 42.0, 5000
 	d := monitor.Details{Name: "demo-switch", Model: "Simulated switch", Health: monitor.Health{CPU: &cpu, Memory: &mem, Temp: &temp, Fan: &fan}}
 	for id := 1; id <= 26; id++ {
-		p := monitor.Port{ID: id, Name: fmt.Sprintf("Gi1/0/%d", id), Kind: "rj45", Number: id, AdminUp: id != 22}
+		p := monitor.Port{ID: id, Name: portName(id), Kind: "rj45", Number: id, AdminUp: id != 22}
 		if id > 24 {
-			p.Name, p.Kind, p.Number = fmt.Sprintf("Te1/0/%d", id-24), "sfp", id-24
+			p.Kind, p.Number = "sfp", id-24
 		}
 		if l := s.links[id]; l != nil {
 			if l.errors > 0 && rand.IntN(3) == 0 {
@@ -82,7 +84,91 @@ func (s *Switch) Details(context.Context) (monitor.Details, error) {
 		d.Ports = append(d.Ports, p)
 	}
 	for i, alias := range []string{"Server A", "Storage"} {
-		d.Ports = append(d.Ports, monitor.Port{ID: 426 + i, Name: fmt.Sprintf("Po%d", i+1), Alias: alias, Kind: "lag", Number: i + 1, AdminUp: true, Speed: 2000})
+		d.Ports = append(d.Ports, monitor.Port{ID: 426 + i, Name: portName(426 + i), Alias: alias, Kind: "lag", Number: i + 1, AdminUp: true, Speed: 2000})
+	}
+	d.MACs = map[int][]string{}
+	for i, h := range devices {
+		d.MACs[h.port] = append(d.MACs[h.port], mac(i))
 	}
 	return d, nil
+}
+
+var devices = []struct {
+	port           int
+	name, ip, mine string
+}{
+	{1, "desktop", "192.0.2.21", "Desktop"}, {2, "printer", "192.0.2.22", ""}, {4, "tv-living", "192.0.2.23", "TV"},
+	{5, "", "192.0.2.24", "Camera"}, {426, "", "", "Server A"}, {426, "", "", "Files VM"}, {426, "", "", "Media VM"},
+	{426, "", "", "DNS"}, {426, "", "", ""}, {427, "", "", "Storage"}, {18, "laptop", "192.0.2.31", ""},
+	{24, "", "192.0.2.1", "Router"}, {24, "phone-1", "192.0.2.41", ""}, {24, "phone-2", "192.0.2.42", ""},
+	{24, "tablet", "192.0.2.43", ""}, {24, "", "192.0.2.44", ""}, {25, "", "", "Server B"},
+}
+
+func mac(i int) string { return fmt.Sprintf("02:00:00:00:00:%02X", i+1) }
+
+// Hosts is what the router of the simulated home would say.
+func Hosts() map[string]router.Host {
+	hosts := map[string]router.Host{}
+	for i, d := range devices {
+		if d.ip != "" {
+			hosts[mac(i)] = router.Host{Name: d.name, IP: d.ip}
+		}
+	}
+	return hosts
+}
+
+// Fill makes up a past for the simulated switch, and gives names to some devices.
+func Fill(db *store.Store) error {
+	s := New()
+	now := time.Now()
+	var names []string
+	load := map[string][2]float64{}
+	for id, l := range s.links {
+		name := portName(id)
+		names = append(names, name)
+		load[name] = [2]float64{l.rx, l.tx}
+		if l.lag != 0 {
+			group := portName(l.lag)
+			if _, found := load[group]; !found {
+				names = append(names, group)
+			}
+			load[group] = [2]float64{load[group][0] + l.rx, load[group][1] + l.tx}
+		}
+	}
+	err := db.Fill(now, names, func(port string, t int64) (rx, tx float64) {
+		at := time.Unix(t, 0)
+		day := 0.55 + 0.45*math.Sin(float64(at.Hour()-9)/24*2*math.Pi)
+		if at.Weekday() == time.Sunday {
+			day *= 0.5
+		}
+		noise := 0.6 + 0.8*rand.Float64()
+		return load[port][0] * 1e6 * day * noise, load[port][1] * 1e6 * day * noise
+	})
+	if err != nil {
+		return err
+	}
+	d, _ := s.Details(context.Background())
+	byPort := map[string][]string{}
+	for id, macs := range d.MACs {
+		byPort[portName(id)] = macs
+	}
+	if err := db.See(now, byPort); err != nil {
+		return err
+	}
+	for i, h := range devices {
+		if _, err := db.Name(mac(i), h.mine); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func portName(id int) string {
+	switch {
+	case id > 400:
+		return fmt.Sprintf("Po%d", id-425)
+	case id > 24:
+		return fmt.Sprintf("Te1/0/%d", id-24)
+	}
+	return fmt.Sprintf("Gi1/0/%d", id)
 }

@@ -40,3 +40,12 @@ func TestUnexpectedValues(t *testing.T) {
 		t.Error("lost a big counter")
 	}
 }
+
+func TestAddress(t *testing.T) {
+	if mac := address("." + addresses + ".1.2.0.0.171.205.239"); mac != "02:00:00:AB:CD:EF" {
+		t.Fatal(mac)
+	}
+	if mac := address("1.2.0.0.171.205.300"); mac != "" {
+		t.Fatal(mac)
+	}
+}

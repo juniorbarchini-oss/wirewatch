@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/juniorbarchini-oss/wirewatch/internal/meter"
+	"github.com/juniorbarchini-oss/wirewatch/internal/store"
 )
 
 const (
@@ -25,7 +26,8 @@ type State struct {
 	Interval int     `json:"interval"`
 	OK       bool    `json:"ok"`
 	Error    string  `json:"error"`
-	At       int64   `json:"at"` // last good reading, Unix milliseconds, 0 if none
+	Warning  string  `json:"warning"` // something is wrong, but the readings are good
+	At       int64   `json:"at"`      // last good reading, Unix milliseconds, 0 if none
 	Device   Device  `json:"device"`
 	Ports    []PortS `json:"ports"`
 }
@@ -76,6 +78,7 @@ type faults struct {
 type Monitor struct {
 	src      Source
 	interval time.Duration
+	keeper   Keeper
 
 	mu      sync.Mutex
 	state   State
@@ -96,6 +99,27 @@ func New(src Source, interval time.Duration, version string, demo bool) *Monitor
 		history: map[int][]point{},
 		faults:  map[int][]faults{},
 		subs:    map[chan []byte]bool{},
+	}
+}
+
+// Keep stores every reading from now on. Call it before Run.
+func (m *Monitor) Keep(k Keeper) { m.keeper = k }
+
+// Warn shows a problem that does not stop the readings, or takes it away with "".
+func (m *Monitor) Warn(message string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if message != "" && message != m.state.Warning {
+		log.Print(message)
+	}
+	m.state.Warning = message
+}
+
+func (m *Monitor) kept(err error) {
+	if err != nil {
+		m.Warn("The history is not being saved: " + err.Error())
+	} else {
+		m.Warn("")
 	}
 }
 
@@ -162,6 +186,7 @@ func (m *Monitor) read(ctx context.Context) error {
 		return err
 	}
 	m.applyTraffic(t)
+	m.store(t)
 	if time.Since(m.asked) >= detailsEvery {
 		// The traffic is good, so a failure here only leaves the names from before and no health.
 		if err := m.readDetails(ctx); err != nil && ctx.Err() == nil {
@@ -179,6 +204,15 @@ func (m *Monitor) readDetails(ctx context.Context) error {
 	d, err := m.src.Details(ctx)
 	if err != nil {
 		return err
+	}
+	if m.keeper != nil {
+		byPort := map[string][]string{}
+		for _, p := range d.Ports {
+			byPort[p.Name] = d.MACs[p.ID]
+		}
+		if err := m.keeper.See(time.Now(), byPort); err != nil {
+			m.kept(err)
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -263,6 +297,19 @@ func (m *Monitor) applyTraffic(t Traffic) {
 	m.state.Ports = ports
 	m.state.At = t.At.UnixMilli()
 	m.state.Device = Device{m.details.Name, m.details.Model, int64(t.Uptime / time.Second), m.details.Health}
+}
+
+func (m *Monitor) store(t Traffic) {
+	if m.keeper == nil {
+		return
+	}
+	var list []store.Reading
+	for _, p := range m.State().Ports {
+		if c, found := t.Ports[p.ID]; found {
+			list = append(list, store.Reading{Port: p.Name, In: c.In, Out: c.Out, RX: p.RX, TX: p.TX})
+		}
+	}
+	m.kept(m.keeper.Add(t.At, t.Uptime, list))
 }
 
 func (m *Monitor) restart() {

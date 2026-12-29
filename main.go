@@ -12,17 +12,22 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/juniorbarchini-oss/wirewatch/internal/config"
 	"github.com/juniorbarchini-oss/wirewatch/internal/demo"
 	"github.com/juniorbarchini-oss/wirewatch/internal/monitor"
+	"github.com/juniorbarchini-oss/wirewatch/internal/router"
 	"github.com/juniorbarchini-oss/wirewatch/internal/server"
 	"github.com/juniorbarchini-oss/wirewatch/internal/snmp"
+	"github.com/juniorbarchini-oss/wirewatch/internal/store"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 //go:embed web
 var web embed.FS
@@ -49,18 +54,33 @@ func main() {
 	if *simulated {
 		source, waiting = demo.New(), false
 	}
+	db, err := open(*path, c.Timezone, *simulated)
 	m := monitor.New(source, time.Duration(c.Interval)*time.Second, version, *simulated)
+	if err != nil {
+		m.Warn("There is no history: " + err.Error())
+	} else {
+		m.Keep(db)
+	}
+	hosts := demo.Hosts
+	if !*simulated {
+		hosts = follow(ctx, c.HostsURL)
+	}
+	done := make(chan struct{})
 	if waiting {
+		close(done)
 		m.Fail("No switch configured yet: write " + *path + " and restart")
 	} else {
-		go m.Run(ctx)
+		go func() {
+			defer close(done)
+			m.Run(ctx)
+		}()
 	}
 
 	files, err := fs.Sub(web, "web")
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &http.Server{Addr: c.Listen, Handler: server.New(m, files), ReadHeaderTimeout: 10 * time.Second}
+	s := &http.Server{Addr: c.Listen, Handler: server.New(m, db, hosts, files), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		s.Close()
@@ -69,4 +89,49 @@ func main() {
 	if err := s.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	<-done
+	if db != nil {
+		if err := db.Close(); err != nil {
+			log.Print(err)
+		}
+	}
+}
+
+// open keeps the database beside the settings, or in memory for the simulated switch.
+func open(config, zone string, simulated bool) (*store.Store, error) {
+	place, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, err
+	}
+	if !simulated {
+		return store.Open(filepath.Join(filepath.Dir(config), "wirewatch.db"), place)
+	}
+	db, err := store.Open(":memory:", place)
+	if err != nil {
+		return nil, err
+	}
+	return db, demo.Fill(db)
+}
+
+// follow asks the router for its clients every 5 minutes and keeps the last good answer.
+func follow(ctx context.Context, url string) func() map[string]router.Host {
+	var known atomic.Pointer[map[string]router.Host]
+	known.Store(&map[string]router.Host{})
+	if url != "" {
+		go func() {
+			for {
+				if hosts, err := router.Hosts(ctx, url); err != nil {
+					log.Printf("asking for the names of the router failed: %v", err)
+				} else {
+					known.Store(&hosts)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Minute):
+				}
+			}
+		}()
+	}
+	return func() map[string]router.Host { return *known.Load() }
 }

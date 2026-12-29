@@ -70,4 +70,10 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## SQLite, through modernc.org/sqlite 1.64.0
+
+[SQLite](https://sqlite.org) keeps the history. It is in the public domain. The translation to Go is
+[modernc.org/sqlite](https://gitlab.com/cznic/sqlite) (BSD-3-Clause), which brings go-humanize, uuid, bigfft, x/sys,
+libc, mathutil and memory. All their licenses are in [licenses/](licenses/sqlite-and-dependencies.txt).
+
 The release workflow is adapted from [Tandem](https://github.com/serversathome/tandem) (MIT, Copyright (c) 2026 Servers@Home).

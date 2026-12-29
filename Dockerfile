@@ -8,7 +8,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=
 
 FROM docker.io/library/alpine:3.23
 COPY --from=build /wirewatch /usr/local/bin/wirewatch
-COPY LICENSE THIRD_PARTY.md /usr/share/doc/wirewatch/
+COPY LICENSE THIRD_PARTY.md licenses /usr/share/doc/wirewatch/
 VOLUME /data
 EXPOSE 8080
 CMD ["/usr/local/bin/wirewatch"]

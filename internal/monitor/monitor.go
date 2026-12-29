@@ -211,7 +211,7 @@ func (m *Monitor) readDetails(ctx context.Context) error {
 			byPort[p.Name] = d.MACs[p.ID]
 		}
 		if err := m.keeper.See(time.Now(), byPort); err != nil {
-			m.kept(err)
+			log.Printf("saving the devices failed: %v", err)
 		}
 	}
 	m.mu.Lock()

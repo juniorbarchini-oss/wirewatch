@@ -104,7 +104,7 @@ func TestHoursAndGaps(t *testing.T) {
 		t.Fatal(err, len(h.T))
 	}
 	y, err := s.History("Gi1/0/1", "1y", at.Add(40*time.Hour))
-	if err != nil || len(y.T) != 4 || *y.RX[0] != 5.5 || *y.RXMax[0] != 11 {
+	if err != nil || len(y.T) != 2 || *y.RXMax[0] != 23 {
 		t.Fatal(err, y.T)
 	}
 	if _, err := s.History("Gi1/0/1", "bad", at); err == nil {
@@ -130,5 +130,25 @@ func TestDevices(t *testing.T) {
 	}
 	if d := list[0]; d.Name != "Desk" || d.Port != "Gi1/0/2" || d.LastSeen-d.FirstSeen != 3600 {
 		t.Fatalf("%+v", d)
+	}
+}
+
+func TestAFailureIsRemembered(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "db"))
+	defer s.Close()
+	at := time.Date(2026, 3, 10, 12, 0, 0, 0, zone)
+	s.Add(at, time.Hour, reading(0, 1))
+	s.db.Exec(`ALTER TABLE minutes RENAME TO away`)
+	for i := range 3 { // not only in the reading that tried to write
+		if err := s.Add(at.Add(time.Minute+time.Duration(i)*2*time.Second), time.Hour, reading(10, 1)); err == nil {
+			t.Fatal("the failure was forgotten at reading", i)
+		}
+	}
+	s.db.Exec(`ALTER TABLE away RENAME TO minutes`)
+	if err := s.Add(at.Add(2*time.Minute), time.Hour, reading(20, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if list, _, _ := s.Usage(at.Add(2 * time.Minute)); list["Gi1/0/1"].Today.RX != 20 {
+		t.Fatal("lost what moved while it could not write", list["Gi1/0/1"])
 	}
 }

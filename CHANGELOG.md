@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- History on disk: the last hour, day, week, month or year of every port, with averages and peaks. It survives restarts and updates.
+- Who is on each port. Names come from the router if you say where to ask (`hosts_url`), and you can give your own from the page.
+- A list of all the devices, with search, to find the ones without a name.
+- How much each port moved today, this month and last month. Set `timezone` so that the day starts when yours does.
+
 ## 0.1.0
 
 First version.

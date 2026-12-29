@@ -4,10 +4,12 @@ See the traffic of every port of your managed switch, live. One small program fo
 network monitor made for hundreds of devices is too much.
 
 - **Live**: every port, every 2 seconds, on a drawing of the front panel.
-- **The last hour** of any port, with one click.
+- **The past** of any port: the last hour, day, week, month or year.
+- **Who is on each port**, by the name you give or the one your router knows.
+- **How much each port moved** today, this month and last month.
 - **Link aggregation**: the total of each group, how its members share it, and a warning if one is down.
 - **What goes wrong**: errors, discards, and links that negotiated less than 1 Gbit/s.
-- **Small**: one process that uses about 15 MB of memory with 28 ports. No database, nothing to install on the switch.
+- **Small**: one process that uses about 20 MB of memory with 28 ports. The history lives in one SQLite file. Nothing to install on the switch.
 - **Read-only**: it cannot change anything on the switch.
 
 > **Status: young.** Tested on a Dell EMC N2024 (DNOS 6.7). Other switches of the N-Series should work. Other brands
@@ -41,13 +43,16 @@ settings survive when the container is replaced. Start it, write `/data/config.j
 |---|---|---|
 | `interval` | `2` | Seconds between readings, 2 to 60 |
 | `listen` | `:8080` | Address and port of the web page |
+| `timezone` | `UTC` | When a day starts for the usage, such as `Europe/Madrid` |
+| `hosts_url` | | Where to ask for the names the router knows: a TR-069 server with the API of [GenieACS](https://genieacs.com), such as `http://192.0.2.20:7557` |
 | `switch.address` | | Address of the switch |
 | `switch.port` | `161` | |
 | `switch.user` | | SNMPv3 user |
 | `switch.auth_password` | | Or the variable `WIREWATCH_AUTH_PASSWORD` |
 | `switch.priv_password` | | Or the variable `WIREWATCH_PRIV_PASSWORD` |
 
-**The page has no password.** Anyone who can open it sees the names of your ports and their traffic. Keep it in your
+**The page has no password.** Anyone who can open it sees your devices and their traffic, and can change the
+names of the devices, which is the only thing that can be changed. Keep it in your
 home network and do not publish it on the internet.
 
 ## Why 2 seconds
@@ -57,13 +62,24 @@ makes steady traffic look like it jumps, because some readings hold one refresh 
 jumps of up to 25 %, and at 2 seconds, following the rhythm of each port, ±5 %. What you see is the average of the last 6 seconds, or
 of the last three readings if they are slower.
 
+## What is kept
+
+Everything is in `/data/wirewatch.db`. Each minute is kept for 30 days and each hour for a year, with its average and its
+peak. The last hour, reading by reading, is only in memory. Devices without a name are forgotten 30 days after they leave.
+
+Bytes are counted from the counters of the switch, so what moves while Wirewatch is off is counted too, on the day it
+comes back, unless the switch restarted in between.
+
 ## API
 
 | Path | What |
 |---|---|
 | `GET /api/state` | Everything on the page, as JSON |
 | `GET /api/events` | The same, sent after every reading (server-sent events) |
-| `GET /api/history?port=ID` | Last hour of a port |
+| `GET /api/history?port=ID&range=1h` | The past of a port: `1h`, `24h`, `7d`, `30d` or `1y` |
+| `GET /api/devices` | Every device seen, with its port and names |
+| `PUT /api/devices/MAC` | Name a device: `{"name": "Printer"}`, or `""` to take the name away |
+| `GET /api/usage` | Bytes of each port today, this month and last month |
 | `GET /healthz` | 200 if the switch was read in the last minute, 503 if not |
 
 `rx` is what enters the switch from the device; `tx` is what goes out to it.

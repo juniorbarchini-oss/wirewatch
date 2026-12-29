@@ -59,6 +59,7 @@ type Store struct {
 	sums     map[int64]*sum
 	counters map[int64]counter
 	moved    map[usageKey][2]uint64
+	failed   error // of the last time it wrote, until one goes well
 }
 
 // Open opens or creates the database. The zone says when a day starts.
@@ -130,14 +131,13 @@ func (s *Store) port(name string) (int64, error) {
 	return id, err
 }
 
-// Add takes a reading of all the ports. The disk is touched once a minute.
+// Add takes a reading of all the ports. The disk is touched once a minute. The error stays until a write goes well.
 func (s *Store) Add(at time.Time, uptime time.Duration, list []Reading) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var failed error
 	if minute := at.Unix() / 60 * 60; minute != s.minute {
 		if s.minute != 0 {
-			failed = s.flush()
+			s.failed = s.flush()
 		}
 		s.minute = minute
 	}
@@ -166,7 +166,7 @@ func (s *Store) Add(at time.Time, uptime time.Duration, list []Reading) error {
 		a.rx, a.tx, a.n = a.rx+*r.RX, a.tx+*r.TX, a.n+1
 		a.rxMax, a.txMax = max(a.rxMax, *r.RX), max(a.txMax, *r.TX)
 	}
-	return failed
+	return s.failed
 }
 
 // moved is how many bytes went by between two readings, also if the program was off in between.
@@ -253,7 +253,7 @@ var Ranges = map[string]struct {
 	"24h": {"minutes", 86400, 60},
 	"7d":  {"minutes", 7 * 86400, 600},
 	"30d": {"minutes", 30 * 86400, 3600},
-	"1y":  {"hours", 365 * 86400, 12 * 3600},
+	"1y":  {"hours", 365 * 86400, 24 * 3600},
 }
 
 // History returns the past of a port until a moment. It starts at the first data there is.

@@ -1,5 +1,6 @@
 {
   "interval": 2,
+  "timezone": "UTC",
   "switch": {
     "address": "192.0.2.10",
     "user": "monitor",

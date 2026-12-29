@@ -1,1 +1,215 @@
-<!doctype html><title>Wirewatch</title>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Wirewatch</title>
+  <link rel="icon" type="image/svg+xml" href="brand/logo-mark.svg">
+  <link rel="stylesheet" href="vendor/uPlot.min.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="watermark" aria-hidden="true">
+    <img src="brand/watermark.svg" alt="">
+  </div>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-mark" src="brand/logo-mark.svg" alt="Lab mark" width="32" height="32">
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1 class="brand-name">Wirewatch</h1>
+            <span id="demo-badge" class="badge badge-demo" hidden>Demo</span>
+          </div>
+          <p id="device-meta" class="device-meta">Waiting for switch…</p>
+        </div>
+      </div>
+
+      <div class="topbar-status">
+        <div id="live-pill" class="live-pill" data-state="waiting" role="status" aria-live="polite">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="live-text">Connecting</span>
+        </div>
+        <span id="version-chip" class="version-chip">v–</span>
+      </div>
+    </header>
+
+    <div id="alert-banner" class="alert-banner" role="alert" hidden>
+      <div class="alert-content">
+        <strong id="alert-title">Connection issue</strong>
+        <span id="alert-message"></span>
+      </div>
+      <span id="alert-last" class="alert-last"></span>
+    </div>
+
+    <main class="main">
+      <section class="summary-bar" aria-label="Switch summary and health">
+        <div class="summary-group" id="traffic-summary">
+          <div class="stat-card">
+            <span class="stat-label">Links Up</span>
+            <span class="stat-value" id="stat-links">–</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label"><span class="dir-swatch swatch-rx"></span>Total RX</span>
+            <span class="stat-value" id="stat-rx">–</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label"><span class="dir-swatch swatch-tx"></span>Total TX</span>
+            <span class="stat-value" id="stat-tx">–</span>
+          </div>
+          <div class="stat-card" id="stat-faults-card">
+            <span class="stat-label">Faults (1h)</span>
+            <span class="stat-value" id="stat-faults">–</span>
+          </div>
+        </div>
+
+        <div class="health-group" id="health-strip" aria-label="Switch health">
+          <div class="health-chip" id="health-cpu" hidden>
+            <span class="health-label">CPU</span>
+            <span class="health-value" id="val-cpu"></span>
+            <span class="health-bar"><span id="bar-cpu"></span></span>
+          </div>
+          <div class="health-chip" id="health-mem" hidden>
+            <span class="health-label">Memory</span>
+            <span class="health-value" id="val-mem"></span>
+            <span class="health-bar"><span id="bar-mem"></span></span>
+          </div>
+          <div class="health-chip" id="health-temp" hidden>
+            <span class="health-label">Temp</span>
+            <span class="health-value" id="val-temp"></span>
+          </div>
+          <div class="health-chip" id="health-fan" hidden>
+            <span class="health-label">Fan</span>
+            <span class="health-value" id="val-fan"></span>
+          </div>
+          <div class="health-chip" id="health-uptime" hidden>
+            <span class="health-label">Uptime</span>
+            <span class="health-value" id="val-uptime"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel chassis-panel" aria-labelledby="chassis-heading">
+        <div class="panel-head">
+          <div class="panel-head-left">
+            <h2 id="chassis-heading" class="panel-title">Front Panel</h2>
+            <span id="chassis-sub" class="panel-sub">Select a port for 1-hour live history</span>
+          </div>
+          <div class="direction-key" aria-label="Traffic direction legend">
+            <span class="dir-item"><span class="dir-swatch swatch-rx"></span><strong>RX</strong> into switch</span>
+            <span class="dir-item"><span class="dir-swatch swatch-tx"></span><strong>TX</strong> out to device</span>
+          </div>
+        </div>
+
+        <div class="chassis-scroll" id="chassis-scroll">
+          <div id="faceplate-mount" class="faceplate-mount"></div>
+        </div>
+
+        <div class="legend-row" aria-label="Port status legend">
+          <span class="legend-item"><span class="leg-dot leg-fast"></span>1G / 10G link</span>
+          <span class="legend-item"><span class="leg-dot leg-slow"></span>&lt;1G RJ45</span>
+          <span class="legend-item"><span class="leg-dot leg-down"></span>No link</span>
+          <span class="legend-item"><span class="leg-dot leg-disabled"></span>Disabled</span>
+          <span class="legend-item"><span class="leg-bar"></span>Load fill</span>
+          <span class="legend-item"><span class="leg-bracket"></span>LACP group</span>
+        </div>
+      </section>
+
+      <section id="detail-panel" class="panel detail-panel" aria-labelledby="detail-title" hidden>
+        <div class="detail-head">
+          <div class="detail-ident">
+            <div class="detail-title-row">
+              <span id="detail-kind" class="port-kind-pill">RJ45</span>
+              <h2 id="detail-title" class="detail-title">–</h2>
+              <span id="detail-alias" class="detail-alias"></span>
+              <button id="detail-lag-btn" type="button" class="lag-link-btn" hidden></button>
+            </div>
+            <div class="detail-meta-row">
+              <span id="detail-status" class="detail-status-pill">–</span>
+              <span id="detail-speed" class="detail-meta-item">–</span>
+              <span id="detail-errors" class="detail-meta-item">–</span>
+              <span id="detail-discards" class="detail-meta-item">–</span>
+            </div>
+          </div>
+
+          <div class="detail-readouts">
+            <div class="readout readout-rx">
+              <span class="readout-label">RX into switch</span>
+              <span id="detail-rx" class="readout-value">–</span>
+              <span id="detail-rx-peak" class="readout-peak">peak –</span>
+            </div>
+            <div class="readout readout-tx">
+              <span class="readout-label">TX out to device</span>
+              <span id="detail-tx" class="readout-value">–</span>
+              <span id="detail-tx-peak" class="readout-peak">peak –</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="chart-wrap" id="chart-wrap">
+          <div id="chart-status" class="chart-status" hidden>Loading history…</div>
+        </div>
+      </section>
+
+      <section id="lag-section" class="panel lag-panel" aria-labelledby="lag-heading" hidden>
+        <div class="panel-head">
+          <div class="panel-head-left">
+            <h2 id="lag-heading" class="panel-title">Link Aggregation (LACP)</h2>
+            <span class="panel-sub">Aggregate throughput and member balance</span>
+          </div>
+        </div>
+        <div id="lag-grid" class="lag-grid"></div>
+      </section>
+
+      <section class="panel table-panel" aria-labelledby="ports-heading">
+        <div class="panel-head table-head-bar">
+          <div class="panel-head-left">
+            <h2 id="ports-heading" class="panel-title">Ports</h2>
+            <span id="ports-count" class="panel-sub">0 active</span>
+          </div>
+
+          <div class="table-controls">
+            <div class="seg-group" role="group" aria-label="Sort ports">
+              <button type="button" id="sort-traffic" class="seg-btn" aria-pressed="true">Traffic</button>
+              <button type="button" id="sort-port" class="seg-btn" aria-pressed="false">Port</button>
+            </div>
+            <button type="button" id="toggle-free" class="toggle-btn" aria-pressed="false">
+              Show free
+            </button>
+          </div>
+        </div>
+
+        <div class="ports-table-wrap">
+          <table class="ports-table">
+            <thead>
+              <tr>
+                <th scope="col" class="col-port">Port</th>
+                <th scope="col" class="col-alias">Alias</th>
+                <th scope="col" class="col-speed">Speed</th>
+                <th scope="col" class="col-rate">RX (In)</th>
+                <th scope="col" class="col-rate">TX (Out)</th>
+                <th scope="col" class="col-spark">Trend</th>
+                <th scope="col" class="col-fault">Errors</th>
+                <th scope="col" class="col-fault">Discards</th>
+              </tr>
+            </thead>
+            <tbody id="ports-body"></tbody>
+          </table>
+          <div id="ports-empty" class="empty-state" hidden>No ports with link.</div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>Wirewatch · read-only live switch telemetry</span>
+      <span id="footer-updated">No reading yet</span>
+    </footer>
+  </div>
+
+  <div id="port-tooltip" class="port-tooltip" role="tooltip" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

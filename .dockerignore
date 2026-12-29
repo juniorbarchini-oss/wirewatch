@@ -1,0 +1,7 @@
+.git
+wirewatch
+*.tar
+config.json
+data/
+.github
+dev.sh

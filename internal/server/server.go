@@ -58,19 +58,25 @@ func events(w http.ResponseWriter, r *http.Request, m *monitor.Monitor) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	pictures, stop := m.Subscribe()
 	defer stop()
+	// Without news the last picture is sent again, so that the page can tell a quiet server from a broken connection.
+	quiet := time.NewTicker(15 * time.Second)
+	defer quiet.Stop()
+	var data []byte
 	for {
 		select {
 		case <-r.Context().Done():
 			return
-		case data := <-pictures:
-			// A browser that went away without saying so must not hold this forever.
-			out.SetWriteDeadline(time.Now().Add(15 * time.Second))
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
-				return
-			}
-			if out.Flush() != nil {
-				return
-			}
+		case data = <-pictures:
+			quiet.Reset(15 * time.Second)
+		case <-quiet.C:
+		}
+		// A browser that went away without saying so must not hold this forever.
+		out.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return
+		}
+		if out.Flush() != nil {
+			return
 		}
 	}
 }

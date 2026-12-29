@@ -1,6 +1,10 @@
 package snmp
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/gosnmp/gosnmp"
+)
 
 func TestClassify(t *testing.T) {
 	for name, want := range map[string]struct {
@@ -19,5 +23,20 @@ func TestPercent(t *testing.T) {
 	}
 	if percent("") != nil {
 		t.Fatal("a value from nothing")
+	}
+}
+
+func TestUnexpectedValues(t *testing.T) {
+	for name, v := range map[string]gosnmp.SnmpPDU{
+		"nothing":  {},
+		"text":     {Type: gosnmp.OctetString, Value: []byte("12")},
+		"negative": {Type: gosnmp.Integer, Value: -1},
+	} {
+		if valid(v) || number(v) != 0 {
+			t.Errorf("%s: taken as %d", name, number(v))
+		}
+	}
+	if v := (gosnmp.SnmpPDU{Type: gosnmp.Counter64, Value: uint64(1) << 63}); !valid(v) || number(v) != 1<<63 {
+		t.Error("lost a big counter")
 	}
 }

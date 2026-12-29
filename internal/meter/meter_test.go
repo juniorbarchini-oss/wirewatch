@@ -8,46 +8,66 @@ import (
 
 var start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// A switch that refreshes every 2 s and carries steady traffic must read steady at any interval.
+// Steady traffic must read steady, whatever the rhythm at which the switch refreshes its counters.
 func TestSteadyTrafficReadsSteady(t *testing.T) {
-	const bytesPerSecond = 1_000_000
-	for _, every := range []int{2, 3} {
-		var m Meter
+	const every = 2 * time.Second
+	for _, refresh := range []float64{0.001, 2, 2.05, 2.12, 2.3} {
+		m := Meter{Interval: every}
 		seen := 0
-		for s := 0; s < 120; s += every {
-			counter := uint64(s/2*2) * bytesPerSecond
-			rx, tx, ok := m.Add(start.Add(time.Duration(s)*time.Second), counter, 2*counter, 10*time.Second)
-			if !ok {
+		for s := 2.0; s < 1200; s += every.Seconds() {
+			counter := uint64(math.Floor(s/refresh) * refresh * 1e6)
+			rx, tx, ok := m.Add(start.Add(seconds(s)), counter, 2*counter)
+			if !ok || s < 60 {
 				continue
 			}
 			seen++
-			if math.Abs(rx-8e6) > 1 || math.Abs(tx-16e6) > 1 {
-				t.Fatalf("every %d s, at %d s: rx %.0f tx %.0f", every, s, rx, tx)
+			if math.Abs(rx/8e6-1) > 0.08 || math.Abs(tx/16e6-1) > 0.08 {
+				t.Fatalf("refresh %.2f s, at %.0f s: rx %.0f tx %.0f", refresh, s, rx, tx)
 			}
 		}
-		if seen < 30 {
-			t.Fatalf("every %d s: only %d speeds", every, seen)
+		if seen < 400 {
+			t.Fatalf("refresh %.2f s: only %d speeds", refresh, seen)
 		}
 	}
 }
 
-func TestStartsAgain(t *testing.T) {
-	cases := map[string]struct {
-		after   time.Duration
-		counter uint64
-	}{
-		"counter went back": {3 * time.Second, 10},
-		"long pause":        {60 * time.Second, 9_000_000},
+func TestCounterThatGoesBack(t *testing.T) {
+	m := Meter{Interval: 2 * time.Second}
+	for i := range 5 {
+		m.Add(start.Add(time.Duration(i)*2*time.Second), uint64(i)*1_000_000, 0)
 	}
-	for name, c := range cases {
-		var m Meter
-		at := start
-		for i := range 4 {
-			at = start.Add(time.Duration(i*3) * time.Second)
-			m.Add(at, uint64(i)*1_000_000, 0, 10*time.Second)
+	if _, _, ok := m.Add(start.Add(10*time.Second), 10, 0); ok {
+		t.Fatal("gave a speed")
+	}
+}
+
+// A copy that ends goes down to zero, and one that starts after a long silence shows at once.
+func TestQuietAndBack(t *testing.T) {
+	m := Meter{Interval: 2 * time.Second}
+	var counter uint64
+	add := func(s int, more uint64) float64 {
+		counter += more
+		rx, _, ok := m.Add(start.Add(time.Duration(s)*time.Second), counter, 0)
+		if !ok && s > 6 {
+			t.Fatalf("no speed at %d s", s)
 		}
-		if _, _, ok := m.Add(at.Add(c.after), c.counter, 0, 10*time.Second); ok {
-			t.Errorf("%s: gave a speed", name)
-		}
+		return rx
+	}
+	s := 0
+	for ; s < 60; s += 2 {
+		add(s, 2_000_000)
+	}
+	for end := s + 10; s < end; s += 2 {
+		add(s, 0)
+	}
+	if rx := add(s, 0); rx != 0 {
+		t.Fatalf("%.0f after 12 quiet seconds", rx)
+	}
+	for end := s + 100; s < end; s += 2 {
+		add(s, 0)
+	}
+	s += 2
+	if rx := add(s, 2_000_000); rx < 1e6 || rx > 8e6 {
+		t.Fatalf("%.0f in the first reading of a new copy", rx)
 	}
 }

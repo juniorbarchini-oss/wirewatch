@@ -1,3 +1,4 @@
 /wirewatch
 config.json
 *.tar
+/data/

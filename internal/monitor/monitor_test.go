@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 )
@@ -12,10 +13,16 @@ type fake struct {
 	traffic Traffic
 	details Details
 	err     error
+	broken  error // only the details
 }
 
 func (f *fake) Traffic(context.Context) (Traffic, error) { return f.traffic, f.err }
-func (f *fake) Details(context.Context) (Details, error) { return f.details, f.err }
+func (f *fake) Details(context.Context) (Details, error) {
+	if f.broken != nil {
+		return Details{}, f.broken
+	}
+	return f.details, f.err
+}
 
 func setup() (*fake, *Monitor, func(in uint64)) {
 	f := &fake{details: Details{Name: "lab", Ports: []Port{
@@ -33,14 +40,14 @@ func setup() (*fake, *Monitor, func(in uint64)) {
 
 func TestSpeedAndGroup(t *testing.T) {
 	_, m, step := setup()
-	for i := range 4 {
+	for i := range 5 {
 		step(uint64(i) * 3_000_000)
 	}
 	s := m.State()
 	if !s.OK || !m.Healthy() || len(s.Ports) != 2 {
 		t.Fatalf("%+v", s)
 	}
-	if p := s.Ports[0]; p.RX == nil || *p.RX != 8e6 || p.Speed != 1000 {
+	if p := s.Ports[0]; p.RX == nil || math.Abs(*p.RX-8e6) > 1 || p.Speed != 1000 {
 		t.Fatalf("%+v", p)
 	}
 	if g := s.Ports[1]; len(g.Members) != 1 || g.Members[0] != 1 {
@@ -50,7 +57,7 @@ func TestSpeedAndGroup(t *testing.T) {
 
 func TestFailureLeavesAGap(t *testing.T) {
 	f, m, step := setup()
-	for i := range 4 {
+	for i := range 5 {
 		step(uint64(i) * 1000)
 	}
 	good := m.State().At
@@ -68,7 +75,7 @@ func TestFailureLeavesAGap(t *testing.T) {
 
 func TestSwitchRestart(t *testing.T) {
 	f, m, step := setup()
-	for i := range 4 {
+	for i := range 5 {
 		step(uint64(i) * 1000)
 	}
 	f.traffic.Uptime = 0
@@ -78,11 +85,89 @@ func TestSwitchRestart(t *testing.T) {
 	}
 }
 
+func TestMissingReadingLeavesAGap(t *testing.T) {
+	f, m, step := setup()
+	for i := range 5 {
+		step(uint64(i) * 1000)
+	}
+	late := f.traffic
+	late.At, late.Uptime = late.At.Add(9*time.Second), late.Uptime+9*time.Second
+	late.Ports = map[int]Counters{1: {90_000_000, 0, true}}
+	f.traffic = late
+	m.Cycle(context.Background())
+	if m.State().Ports[0].RX != nil {
+		t.Fatal("gave a speed across a missing reading")
+	}
+}
+
+func TestDetailsFailureKeepsTheTraffic(t *testing.T) {
+	f, m, step := setup()
+	for i := range 5 {
+		step(uint64(i) * 1000)
+	}
+	f.broken = errors.New("no answer")
+	m.asked = time.Time{}
+	step(5000)
+	step(6000)
+	s := m.State()
+	if !s.OK || s.Ports[0].RX == nil || s.Ports[0].Name != "Gi1/0/1" {
+		t.Fatalf("%+v", s)
+	}
+	if time.Since(m.asked) > time.Second {
+		t.Fatal("the details were not asked for")
+	}
+}
+
+func TestLinkDown(t *testing.T) {
+	f, m, step := setup()
+	for i := range 5 {
+		step(uint64(i) * 1000)
+	}
+	at := f.traffic.At.Add(3 * time.Second)
+	f.traffic = Traffic{At: at, Uptime: f.traffic.Uptime + 3*time.Second, Ports: map[int]Counters{1: {4000, 0, false}}}
+	m.Cycle(context.Background())
+	s := m.State()
+	if p := s.Ports[0]; p.Up || p.RX == nil || *p.RX != 0 {
+		t.Fatalf("without link: %+v", p)
+	}
+	if p := s.Ports[1]; p.RX != nil {
+		t.Fatalf("missing in the answer: %+v", p)
+	}
+}
+
+func TestGroupThatGoesAway(t *testing.T) {
+	f, m, step := setup()
+	step(0)
+	f.details.Ports = f.details.Ports[:1]
+	m.asked = time.Time{}
+	step(0)
+	if _, found := m.History(50); found {
+		t.Fatal("still there")
+	}
+}
+
+func TestQuietSwitch(t *testing.T) {
+	_, m, step := setup()
+	for i := range 5 {
+		step(uint64(i) * 1000)
+	}
+	step(4000) // not refreshed yet: the speed stays
+	if p := m.State().Ports[0]; p.RX == nil || *p.RX == 0 {
+		t.Fatalf("%+v", p)
+	}
+	for range 4 {
+		step(4000)
+	}
+	if p := m.State().Ports[0]; p.RX == nil || *p.RX != 0 {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestErrorsOfTheLastHour(t *testing.T) {
 	f, m, step := setup()
 	step(0)
 	f.details.Ports[0].Errors = 12
-	m.loaded = time.Unix(0, 0)
+	m.asked = time.Time{}
 	step(0)
 	step(0)
 	if p := m.State().Ports[0]; p.Errors != 12 || p.ErrorsHour != 7 {

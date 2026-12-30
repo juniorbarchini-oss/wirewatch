@@ -6,5 +6,17 @@
     "user": "monitor",
     "auth_password": "change-me",
     "priv_password": "change-me-too"
+  },
+  "alerts": {
+    "discord_webhook": "",
+    "ports": {
+      "Gi1/0/24": {
+        "name": "Router",
+        "down": true
+      },
+      "Po1": {
+        "name": "Server"
+      }
+    }
   }
 }

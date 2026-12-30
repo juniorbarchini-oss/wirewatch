@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"time"
+
+	"github.com/juniorbarchini-oss/wirewatch/internal/alerts"
 )
 
 type Switch struct {
@@ -24,6 +26,8 @@ type Config struct {
 	Timezone string `json:"timezone"`  // when a day starts, such as America/Asuncion
 	HostsURL string `json:"hosts_url"` // where to ask for the names the router knows
 	Switch   Switch `json:"switch"`
+
+	Alerts alerts.Config `json:"alerts"`
 }
 
 // ErrNotConfigured means the program works but has no switch to read yet.
@@ -46,6 +50,9 @@ func Load(path string) (Config, error) {
 	}
 	if v := os.Getenv("WIREWATCH_PRIV_PASSWORD"); v != "" {
 		c.Switch.PrivPass = v
+	}
+	if v := os.Getenv("WIREWATCH_DISCORD_WEBHOOK"); v != "" {
+		c.Alerts.Webhook = v
 	}
 	if c.Interval < 2 || c.Interval > 60 {
 		return c, fmt.Errorf("interval must be between 2 and 60 seconds, not %d", c.Interval)

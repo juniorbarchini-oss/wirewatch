@@ -187,3 +187,75 @@ func TestSlowPageGetsTheNewest(t *testing.T) {
 		t.Fatalf("%v %d", err, s.At)
 	}
 }
+
+func TestLinkChangeAsksForTheDetails(t *testing.T) {
+	_, m, step := setup()
+	step(0)
+	now := time.Now()
+	m.asked, m.changed = now.Add(-6*time.Second), now
+	if !m.due(now) {
+		t.Fatal("not at once")
+	}
+	m.asked = now
+	if m.due(now.Add(6 * time.Second)) {
+		t.Fatal("too often")
+	}
+	if !m.due(now.Add(settleAfter)) {
+		t.Fatal("not again when settled")
+	}
+	m.changed = now.Add(-settleAfter)
+	if err := m.readDetails(context.Background()); err != nil || !m.changed.IsZero() {
+		t.Fatal("it keeps asking")
+	}
+}
+
+func TestLinkChangeIsNoticed(t *testing.T) {
+	f, m, step := setup()
+	step(0)
+	step(0)
+	if !m.changed.IsZero() {
+		t.Fatal("nothing changed")
+	}
+	at := f.traffic.At.Add(3 * time.Second)
+	f.traffic = Traffic{At: at, Uptime: f.traffic.Uptime + 3*time.Second, Ports: map[int]Counters{1: {0, 0, false}, 50: {0, 0, true}}}
+	m.Cycle(context.Background())
+	if m.changed.IsZero() {
+		t.Fatal("not noticed")
+	}
+}
+
+func TestUnstableLinkDoesNotLoadTheSwitch(t *testing.T) {
+	_, m, step := setup()
+	step(0)
+	start, reads := time.Now(), 0
+	m.asked = start
+	for at := start; at.Before(start.Add(5 * time.Minute)); at = at.Add(2 * time.Second) {
+		m.changed = at
+		if m.due(at) {
+			m.asked = at
+			reads++
+		}
+	}
+	if reads > 10+maxEarly {
+		t.Fatalf("%d readings of the details in 5 minutes", reads)
+	}
+}
+
+func TestLinkThatComesBackHasNoOldDetails(t *testing.T) {
+	f, m, step := setup()
+	f.details.Ports[0].AdminUp = false
+	step(0)
+	m.last.Ports[1] = Counters{}
+	f.broken = errors.New("no answer")
+	step(0)
+	step(0)
+	if p := m.State().Ports[0]; !p.Up || !p.AdminUp || p.Speed != 0 {
+		t.Fatalf("%+v", p)
+	}
+	f.broken, m.asked = nil, time.Time{}
+	step(0)
+	step(0)
+	if p := m.State().Ports[0]; p.Speed != 1000 {
+		t.Fatalf("%+v", p)
+	}
+}

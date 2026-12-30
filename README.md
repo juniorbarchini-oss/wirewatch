@@ -9,6 +9,7 @@ network monitor made for hundreds of devices is too much.
 - **How much each port moved** today, this month and last month.
 - **Link aggregation**: the total of each group, how its members share it, and a warning if one is down.
 - **What goes wrong**: errors, discards, and links that negotiated less than 1 Gbit/s.
+- **Alerts on Discord** for the ports that matter, without repeating them.
 - **Small**: one process that uses about 20 MB of memory with 28 ports. The history lives in one SQLite file. Nothing to install on the switch.
 - **Read-only**: it cannot change anything on the switch.
 
@@ -18,7 +19,7 @@ network monitor made for hundreds of devices is too much.
 ## Try it without a switch
 
 ```bash
-docker run --rm -p 8080:8080 ghcr.io/juniorbarchini-oss/wirewatch -demo
+docker run --rm -p 8080:8080 ghcr.io/juniorbarchini-oss/wirewatch wirewatch -demo
 ```
 
 Open `http://localhost:8080`.
@@ -50,10 +51,31 @@ settings survive when the container is replaced. Start it, write `/data/config.j
 | `switch.user` | | SNMPv3 user |
 | `switch.auth_password` | | Or the variable `WIREWATCH_AUTH_PASSWORD` |
 | `switch.priv_password` | | Or the variable `WIREWATCH_PRIV_PASSWORD` |
+| `alerts` | | See [Alerts](#alerts) |
 
 **The page has no password.** Anyone who can open it sees your devices and their traffic, and can change the
 names of the devices, which is the only thing that can be changed. Keep it in your
 home network and do not publish it on the internet.
+
+## Alerts
+
+Only the ports in `alerts.ports` are watched, by their name on the switch. Without a webhook there are no alerts.
+
+| Setting | |
+|---|---|
+| `alerts.discord_webhook` | Or the variable `WIREWATCH_DISCORD_WEBHOOK` |
+| `alerts.ports.PORT.name` | What is connected, for the messages |
+| `alerts.ports.PORT.down` | `true` to tell when it has no link. Leave it out if something else already tells you |
+| `alerts.ports.PORT.host` | Its name in the answer of `quiet_url` |
+| `alerts.quiet_url` | Where to ask what is off on purpose, such as in a power cut. The answer is `{"hosts": ["server"]}` |
+
+Every port in the list tells when a group has fewer links than it should, when a link is slower than 1 Gbit/s, and when
+there are 10 errors or more in an hour. Something must last 2 minutes to be told, and 2 minutes to be over. After a start,
+and after a host leaves the answer of `quiet_url`, there are 10 minutes for everything to come back.
+
+While `quiet_url` does not answer, its last good answer counts.
+
+Messages wait if there is no internet. If the problem is over by then, you get one message with when it started and ended.
 
 ## Why 2 seconds
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/juniorbarchini-oss/wirewatch/internal/alerts"
+	"github.com/juniorbarchini-oss/wirewatch/internal/logs"
 )
 
 type Switch struct {
@@ -28,6 +29,7 @@ type Config struct {
 	Switch   Switch `json:"switch"`
 
 	Alerts alerts.Config `json:"alerts"`
+	Logs   logs.Config   `json:"logs"`
 }
 
 // ErrNotConfigured means the program works but has no switch to read yet.

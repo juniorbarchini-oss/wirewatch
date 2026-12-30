@@ -200,6 +200,9 @@
           <button type="button" id="tab-usage" class="ws-tab" role="tab" aria-selected="false" aria-controls="view-usage">
             Usage
           </button>
+          <button type="button" id="tab-logs" class="ws-tab" role="tab" aria-selected="false" aria-controls="view-logs" hidden>
+            Logs
+          </button>
         </div>
 
         <!-- TAB 1: PORTS -->
@@ -313,6 +316,35 @@
               <tbody id="usage-body"></tbody>
             </table>
             <div id="usage-empty" class="empty-state" hidden>No usage recorded yet.</div>
+          </div>
+        </div>
+
+        <!-- TAB 4: LOGS -->
+        <div id="view-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
+          <div class="panel-head table-head-bar">
+            <div class="panel-head-left">
+              <h2 class="panel-title">Switch Logs</h2>
+              <span id="logs-note" class="panel-sub">–</span>
+            </div>
+            <div class="table-controls dev-controls">
+              <input type="search" id="logs-search" class="dev-search" placeholder="Search logs…" aria-label="Search logs">
+            </div>
+          </div>
+
+          <div class="ports-table-wrap">
+            <table class="logs-table">
+              <thead>
+                <tr>
+                  <th scope="col" class="col-l-time">Time</th>
+                  <th scope="col" class="col-l-level">Level</th>
+                  <th scope="col" class="col-l-source">Source</th>
+                  <th scope="col">Message</th>
+                </tr>
+              </thead>
+              <tbody id="logs-body"></tbody>
+            </table>
+            <div id="logs-empty" class="empty-state" hidden>No logs yet.</div>
+            <button type="button" id="logs-more" class="toggle-btn logs-more" hidden>Load older</button>
           </div>
         </div>
       </section>

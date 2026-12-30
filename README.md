@@ -10,6 +10,7 @@ network monitor made for hundreds of devices is too much.
 - **Link aggregation**: the total of each group, how its members share it, and a warning if one is down.
 - **What goes wrong**: errors, discards, and links that negotiated less than 1 Gbit/s.
 - **Alerts on Discord** for the ports that matter, without repeating them.
+- **The logs of the switch**, to search, without the lines that only make noise.
 - **Small**: one process that uses about 20 MB of memory with 28 ports. The history lives in one SQLite file. Nothing to install on the switch.
 - **Read-only**: it cannot change anything on the switch.
 
@@ -52,6 +53,7 @@ settings survive when the container is replaced. Start it, write `/data/config.j
 | `switch.auth_password` | | Or the variable `WIREWATCH_AUTH_PASSWORD` |
 | `switch.priv_password` | | Or the variable `WIREWATCH_PRIV_PASSWORD` |
 | `alerts` | | See [Alerts](#alerts) |
+| `logs` | | See [Logs](#logs) |
 
 **The page has no password.** Anyone who can open it sees your devices and their traffic, and can change the
 names of the devices, which is the only thing that can be changed. Keep it in your
@@ -76,6 +78,18 @@ and after a host leaves the answer of `quiet_url`, there are 10 minutes for ever
 While `quiet_url` does not answer, its last good answer counts.
 
 Messages wait if there is no internet. If the problem is over by then, you get one message with when it started and ended.
+
+## Logs
+
+Wirewatch can be the syslog server of the switch. Set `logs.listen` and point the switch to it (on a Dell N-Series,
+`logging 192.0.2.30`). Only what comes from `switch.address` is accepted.
+
+| Setting | |
+|---|---|
+| `logs.listen` | Address and port, always UDP, such as `:514`. Without it there are no logs. With Docker, publish it with `-p 514:514/udp`. Docker may change the address of the sender; if no lines arrive, use `--network host` |
+| `logs.ignore` | Lines with any of these texts are thrown away. The page shows how many there were today, so that you notice if a text catches too much |
+
+The same line several times in a row is kept once, with a count. Lines are kept for 30 days, up to 50,000.
 
 ## Why 2 seconds
 
@@ -102,6 +116,7 @@ comes back, unless the switch restarted in between.
 | `GET /api/devices` | Every device seen, with its port and names |
 | `PUT /api/devices/MAC` | Name a device: `{"name": "Printer"}`, or `""` to take the name away |
 | `GET /api/usage` | Bytes of each port today, this month and last month |
+| `GET /api/logs?q=TEXT&before=ID` | What the switch wrote, 100 lines at a time, newest first |
 | `GET /healthz` | 200 if the switch was read in the last minute, 503 if not |
 
 `rx` is what enters the switch from the device; `tx` is what goes out to it.

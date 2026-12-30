@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0
+
+- A tab with the logs of the switch, to search in the last 30 days. Set `logs.listen` and point the switch to it.
+- Lines that only make noise can be ignored (`logs.ignore`). The page says how many there were today.
+
 ## 0.3.0
 
 - Alerts on Discord for the ports you choose: no link, a group with fewer links, a slow link, and errors that grow. One message when it starts and one when it ends.

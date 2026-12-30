@@ -155,12 +155,38 @@ func Fill(db *store.Store) error {
 	if err := db.See(now, byPort); err != nil {
 		return err
 	}
+	if err := db.AddLogs(now, lines(now), 1843); err != nil {
+		return err
+	}
 	for i, h := range devices {
 		if _, err := db.Name(mac(i), h.mine); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// lines is what the simulated switch wrote in the last two days.
+func lines(now time.Time) []store.Log {
+	var list []store.Log
+	add := func(ago time.Duration, severity, count int, source, text string) {
+		t := now.Add(-ago).Unix()
+		list = append(list, store.Log{First: t, Last: t + int64(count-1)*20, Count: count, Severity: severity, Source: source, Text: text})
+	}
+	for h := 48; h > 0; h-- {
+		ago := time.Duration(h) * time.Hour
+		add(ago, 6, 1, "CLI_WEB", "[CLI:backup:192.0.2.21] User has successfully logged in")
+		switch h % 12 {
+		case 3:
+			add(ago-10*time.Minute, 5, 1, "TRAPMGR", "Link Down: Gi1/0/18")
+			add(ago-11*time.Minute, 5, 1, "TRAPMGR", "Link Up: Gi1/0/18")
+		case 7:
+			add(ago-20*time.Minute, 4, 9, "DRIVER", "Gi1/0/5: frames with errors")
+		case 9:
+			add(ago-30*time.Minute, 3, 1, "ENVMON", "Fan 1 is slower than it should")
+		}
+	}
+	return list
 }
 
 func portName(id int) string {

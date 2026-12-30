@@ -21,6 +21,7 @@ import (
 	"github.com/juniorbarchini-oss/wirewatch/internal/alerts"
 	"github.com/juniorbarchini-oss/wirewatch/internal/config"
 	"github.com/juniorbarchini-oss/wirewatch/internal/demo"
+	"github.com/juniorbarchini-oss/wirewatch/internal/logs"
 	"github.com/juniorbarchini-oss/wirewatch/internal/monitor"
 	"github.com/juniorbarchini-oss/wirewatch/internal/router"
 	"github.com/juniorbarchini-oss/wirewatch/internal/server"
@@ -28,7 +29,7 @@ import (
 	"github.com/juniorbarchini-oss/wirewatch/internal/store"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 //go:embed web
 var web embed.FS
@@ -76,6 +77,20 @@ func main() {
 		}()
 		defer func() { <-told }()
 	}
+	var received *logs.Receiver
+	kept := make(chan struct{})
+	if db != nil && (c.Logs.Listen != "" || *simulated) {
+		received = logs.New(c.Logs, c.Switch.Address, db)
+		if !waiting && !*simulated {
+			go func() {
+				defer close(kept)
+				received.Run(ctx)
+			}()
+		}
+	}
+	if received == nil || waiting || *simulated {
+		close(kept)
+	}
 	done := make(chan struct{})
 	if waiting {
 		close(done)
@@ -91,7 +106,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	s := &http.Server{Addr: c.Listen, Handler: server.New(m, db, hosts, files), ReadHeaderTimeout: 10 * time.Second}
+	s := &http.Server{Addr: c.Listen, Handler: server.New(m, db, hosts, received, files), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		s.Close()
@@ -101,6 +116,7 @@ func main() {
 		log.Fatal(err)
 	}
 	<-done
+	<-kept // the last lines have to be written before the database closes
 	if db != nil {
 		if err := db.Close(); err != nil {
 			log.Print(err)

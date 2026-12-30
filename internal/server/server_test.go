@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/juniorbarchini-oss/wirewatch/internal/demo"
+	"github.com/juniorbarchini-oss/wirewatch/internal/logs"
 	"github.com/juniorbarchini-oss/wirewatch/internal/monitor"
 	"github.com/juniorbarchini-oss/wirewatch/internal/store"
 )
@@ -25,7 +27,7 @@ func TestRoutes(t *testing.T) {
 	defer db.Close()
 	m := monitor.New(demo.New(), 3*time.Second, "test", true)
 	m.Keep(db)
-	s := httptest.NewServer(New(m, db, demo.Hosts, fstest.MapFS{"index.html": {Data: []byte("page")}}))
+	s := httptest.NewServer(New(m, db, demo.Hosts, nil, fstest.MapFS{"index.html": {Data: []byte("page")}}))
 	defer s.Close()
 	status := func(path string) int {
 		r, err := http.Get(s.URL + path)
@@ -39,7 +41,7 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("healthy before any reading: %d", got)
 	}
 	m.Cycle(context.Background())
-	for path, want := range map[string]int{"/": 200, "/healthz": 200, "/api/state": 200, "/api/history?port=1": 200, "/api/history?port=999": 404, "/api/history?port=x": 400, "/api/history?port=1&range=7d": 200, "/api/history?port=1&range=9y": 400, "/api/usage": 200, "/api/devices": 200, "/none": 404} {
+	for path, want := range map[string]int{"/": 200, "/healthz": 200, "/api/state": 200, "/api/history?port=1": 200, "/api/history?port=999": 404, "/api/history?port=x": 400, "/api/history?port=1&range=7d": 200, "/api/history?port=1&range=9y": 400, "/api/usage": 200, "/api/devices": 200, "/api/logs": 200, "/none": 404} {
 		if got := status(path); got != want {
 			t.Errorf("%s: %d, not %d", path, got, want)
 		}
@@ -71,7 +73,7 @@ func TestRename(t *testing.T) {
 	m := monitor.New(demo.New(), 3*time.Second, "test", true)
 	m.Keep(db)
 	m.Cycle(context.Background())
-	h := New(m, db, demo.Hosts, fstest.MapFS{})
+	h := New(m, db, demo.Hosts, nil, fstest.MapFS{})
 	const mac = "02:00:00:00:00:01"
 	put := func(address, body, site string) int {
 		r := httptest.NewRequest("PUT", "/api/devices/"+address, strings.NewReader(body))
@@ -107,5 +109,46 @@ func TestRename(t *testing.T) {
 		if d.MAC == mac && (d.Name != "My desk" || !d.Online || d.Port == 0) {
 			t.Errorf("%+v", d)
 		}
+	}
+}
+
+func TestLines(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "db"), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var list []store.Log
+	for i := range int64(150) {
+		list = append(list, store.Log{First: i, Last: i, Count: 1, Text: strings.Repeat("x", int(i)+1)})
+	}
+	if err := db.AddLogs(time.Now(), list, 5); err != nil {
+		t.Fatal(err)
+	}
+	m := monitor.New(demo.New(), 3*time.Second, "test", true)
+	type answer struct {
+		Enabled, More bool
+		Ignored       int `json:"ignored_today"`
+		Lines         []store.Log
+	}
+	ask := func(received *logs.Receiver, path string) (a answer, code int) {
+		w := httptest.NewRecorder()
+		New(m, db, demo.Hosts, received, fstest.MapFS{}).ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		json.Unmarshal(w.Body.Bytes(), &a)
+		return a, w.Code
+	}
+	on := logs.New(logs.Config{}, "", db)
+	first, _ := ask(on, "/api/logs")
+	if !first.Enabled || !first.More || first.Ignored != 5 || len(first.Lines) != 100 {
+		t.Fatalf("%v %v %d, %d lines", first.Enabled, first.More, first.Ignored, len(first.Lines))
+	}
+	if next, _ := ask(on, fmt.Sprintf("/api/logs?before=%d", first.Lines[99].ID)); next.More || len(next.Lines) != 50 {
+		t.Errorf("next page: %v, %d lines", next.More, len(next.Lines))
+	}
+	if _, code := ask(on, "/api/logs?before=x"); code != 400 {
+		t.Errorf("before=x: %d", code)
+	}
+	if off, code := ask(nil, "/api/logs"); off.Enabled || len(off.Lines) != 0 || code != 200 {
+		t.Errorf("without logs: %+v %d", off, code)
 	}
 }

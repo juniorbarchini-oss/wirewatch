@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestLogs(t *testing.T) {
 	add(3, line(50*time.Minute, "Link Up: Gi1/0/1"), line(time.Minute, "100% _done_"))
 	add(0)
 
-	list, err := db.Logs("", 0, 10)
+	list, err := db.Logs(context.Background(), "", 0, 10)
 	if err != nil || len(list) != 4 {
 		t.Fatalf("%v %+v", err, list)
 	}
@@ -36,11 +37,11 @@ func TestLogs(t *testing.T) {
 		t.Errorf("%+v", list)
 	}
 	for text, want := range map[string]int{"link up": 2, "trapmgr": 4, "%": 1, "_": 1, "'": 0} {
-		if got, err := db.Logs(text, 0, 10); err != nil || len(got) != want {
+		if got, err := db.Logs(context.Background(), text, 0, 10); err != nil || len(got) != want {
 			t.Errorf("%q: %d lines, not %d (%v)", text, len(got), want, err)
 		}
 	}
-	if got, _ := db.Logs("", list[1].ID, 1); len(got) != 1 || got[0].ID != list[2].ID {
+	if got, _ := db.Logs(context.Background(), "", list[1].ID, 1); len(got) != 1 || got[0].ID != list[2].ID {
 		t.Errorf("the next page: %+v", got)
 	}
 	if n, err := db.Ignored(now); err != nil || n != 7 {
@@ -52,10 +53,10 @@ func TestLogs(t *testing.T) {
 	if err := db.TrimLogs(now); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := db.Logs("very old", 0, 10); len(got) != 0 {
+	if got, _ := db.Logs(context.Background(), "very old", 0, 10); len(got) != 0 {
 		t.Error("the old line is still there")
 	}
-	if got, _ := db.Logs("", 0, 10); len(got) != 3 {
+	if got, _ := db.Logs(context.Background(), "", 0, 10); len(got) != 3 {
 		t.Errorf("%d lines after forgetting the old one", len(got))
 	}
 }

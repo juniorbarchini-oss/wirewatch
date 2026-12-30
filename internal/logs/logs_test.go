@@ -3,6 +3,7 @@ package logs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"strings"
@@ -69,7 +70,7 @@ func TestTake(t *testing.T) {
 		t.Error("an ignored line alone touched the disk")
 	}
 	for i := range maxPending + 10 {
-		r.take(strings.Repeat("x", i%900+1), now)
+		r.take(fmt.Sprint(i), now)
 	}
 	if len(r.pending) != maxPending || r.lost != 10 {
 		t.Errorf("%d waiting, %d lost", len(r.pending), r.lost)
@@ -107,9 +108,28 @@ func TestRun(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("it does not end")
 		}
-		if list, err := db.Logs("", 0, 10); err != nil || len(list) != want {
+		if list, err := db.Logs(context.Background(), "", 0, 10); err != nil || len(list) != want {
 			t.Errorf("from %s: %v %+v", sender, err, list)
 		}
 		db.Close()
+	}
+}
+
+// A line that was read just before stopping is written too, and what cannot be written does not block the end.
+func TestStop(t *testing.T) {
+	for _, d := range []*disk{{}, {err: errors.New("full")}} {
+		r := New(Config{}, "", d)
+		heard, ended := make(chan struct{}), make(chan struct{})
+		go func() { defer close(ended); r.write(heard) }()
+		r.take("last", time.Now())
+		close(heard)
+		select {
+		case <-ended:
+		case <-time.After(time.Second):
+			t.Fatal("it does not end")
+		}
+		if d.err == nil && len(d.list) != 1 {
+			t.Error("the last line was not written")
+		}
 	}
 }

@@ -32,7 +32,7 @@ func (s *site) lines(w http.ResponseWriter, r *http.Request) {
 		}
 		before = n
 	}
-	list, err := s.store.Logs(r.URL.Query().Get("q"), before, linesPerPage+1)
+	list, err := s.store.Logs(r.Context(), r.URL.Query().Get("q"), before, linesPerPage+1)
 	if err != nil {
 		fail(w, err)
 		return

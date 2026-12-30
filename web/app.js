@@ -221,7 +221,7 @@ const logs = new LogsView({
   empty: el('logs-empty'),
   more: el('logs-more'),
 }, () => app.activeTab === 'logs' && !document.hidden);
-logs.enabled().then((yes) => { ui.tabLogs.hidden = !yes || !app.dbAvailable; });
+logs.whenEnabled(() => { ui.tabLogs.hidden = !app.dbAvailable; });
 
 ui.devSearch.addEventListener('input', () => {
   app.devQuery = ui.devSearch.value;

@@ -89,7 +89,7 @@ Wirewatch can be the syslog server of the switch. Set `logs.listen` and point th
 | `logs.listen` | Address and port, always UDP, such as `:514`. Without it there are no logs. With Docker, publish it with `-p 514:514/udp`. Docker may change the address of the sender; if no lines arrive, use `--network host` |
 | `logs.ignore` | Lines with any of these texts are thrown away. The page shows how many there were today, so that you notice if a text catches too much |
 
-The same line several times in a row is kept once, with a count. Lines are kept for 30 days, up to 50,000.
+The same line several times in a row is kept once, with a count. Lines are kept for 30 days, up to 20,000.
 
 ## Why 2 seconds
 

@@ -3,6 +3,8 @@
 import { formatCount } from './format.js';
 
 const REFRESH_MS = 5000;
+const TIMEOUT_MS = 15_000;
+const MAX_LINES = 2000; // on the page; to go further back, search
 const LEVELS = ['emergency', 'alert', 'critical', 'error', 'warning', 'notice', 'info', 'debug'];
 
 function formatMoment(sec) {
@@ -24,7 +26,7 @@ export class LogsView {
     this.visible = visible;
     this.lines = []; // newest first
     this.more = false;
-    this.asked = 0; // answers to an older question are thrown away
+    this.asking = null; // the AbortController of the question under way: there is never more than one
     this.drawn = '';
     let typing;
     nodes.search.addEventListener('input', () => {
@@ -35,49 +37,61 @@ export class LogsView {
     setInterval(() => this.refresh(), REFRESH_MS);
   }
 
-  async enabled() {
+  async whenEnabled(show) {
     try {
       const res = await fetch('api/logs');
-      return res.ok && (await res.json()).enabled;
+      if (res.status === 503) return; // no database
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if ((await res.json()).enabled) show();
     } catch {
-      return false;
+      setTimeout(() => this.whenEnabled(show), 30_000);
     }
   }
 
   restart() {
-    this.asked++;
+    this.asking?.abort();
+    this.asking = null;
     this.lines = [];
     this.more = false;
     this.refresh();
   }
 
   async ask(before) {
-    const question = ++this.asked;
+    const question = new AbortController();
+    this.asking = question;
+    const late = setTimeout(() => question.abort(), TIMEOUT_MS);
     const params = new URLSearchParams();
     const text = this.nodes.search.value.trim();
     if (text) params.set('q', text);
     if (before) params.set('before', before);
     try {
-      const res = await fetch(`api/logs?${params}`);
+      const res = await fetch(`api/logs?${params}`, { signal: question.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      return question === this.asked ? data : null;
+      return this.asking === question ? data : null;
     } catch {
-      if (question === this.asked) this.note('The logs could not be read', true);
+      if (this.asking === question) this.note('The logs could not be read', true);
       return null;
+    } finally {
+      clearTimeout(late);
+      if (this.asking === question) this.asking = null;
     }
   }
 
   async refresh() {
-    if (!this.visible() || this.loadingOlder) return;
+    if (!this.visible() || this.asking) return;
     const data = await this.ask();
     if (!data) return;
     const oldest = data.lines.at(-1)?.id ?? 0;
     // With more news than fit in one answer there would be a hole: start again from the newest.
-    const joined = this.lines.length > 0 && data.lines.length > 0 && oldest <= this.lines[0].id;
+    const joined = data.more && this.lines.length > 0 && oldest <= this.lines[0].id;
     const rest = joined ? this.lines.filter((l) => l.id < oldest) : [];
     if (rest.length === 0) this.more = data.more;
     this.lines = [...data.lines, ...rest];
+    if (this.lines.length > MAX_LINES) {
+      this.lines.length = MAX_LINES;
+      this.more = false;
+    }
     if (data.problem) {
       this.note(data.problem, true);
     } else {
@@ -88,13 +102,12 @@ export class LogsView {
 
   async older() {
     const last = this.lines.at(-1);
-    if (!last || this.loadingOlder) return;
-    this.loadingOlder = true;
+    if (!last) return;
+    this.asking?.abort();
     const data = await this.ask(last.id);
-    this.loadingOlder = false;
     if (!data) return;
     this.lines.push(...data.lines);
-    this.more = data.more;
+    this.more = data.more && this.lines.length < MAX_LINES;
     this.draw();
   }
 

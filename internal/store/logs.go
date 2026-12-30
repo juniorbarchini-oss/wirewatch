@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"time"
@@ -8,7 +9,7 @@ import (
 
 const (
 	keepLogs   = 30 * 24 * time.Hour
-	maxLogs    = 50_000  // lines on disk, whatever their age
+	maxLogs    = 20_000  // lines on disk, whatever their age
 	repeatedIn = 60 * 60 // seconds: the same line again within this time is counted, not written again
 )
 
@@ -73,8 +74,8 @@ func (s *Store) TrimLogs(at time.Time) error {
 }
 
 // Logs returns lines, newest first: those with some text in them, older than a line if before is not 0.
-func (s *Store) Logs(text string, before int64, limit int) ([]Log, error) {
-	rows, err := s.db.Query(`SELECT id, first, last, n, severity, source, text FROM logs
+func (s *Store) Logs(ctx context.Context, text string, before int64, limit int) ([]Log, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, first, last, n, severity, source, text FROM logs
 		WHERE (?1 = 0 OR id < ?1) AND (?2 = '' OR instr(lower(source || ' ' || text), lower(?2)) > 0) ORDER BY id DESC LIMIT ?3`, before, text, limit)
 	if err != nil {
 		return nil, err

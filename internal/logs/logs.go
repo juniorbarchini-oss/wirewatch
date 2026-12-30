@@ -24,11 +24,12 @@ type Config struct {
 }
 
 const (
-	maxText    = 1000
+	maxText    = 500
 	maxPending = 2000 // lines that wait in memory for the disk
 	writeEvery = 2 * time.Second
 	countEvery = time.Minute // the ignored ones alone are not worth touching the disk more often
 	trimEvery  = time.Hour
+	trimAfter  = 5000 // or after this many lines, if they come in a flood
 	retryEvery = 30 * time.Second
 )
 
@@ -84,10 +85,10 @@ func (r *Receiver) fail(what *string, err error) {
 
 // Run listens until the context ends, and writes what is left before returning.
 func (r *Receiver) Run(ctx context.Context) {
-	written := make(chan struct{})
+	heard, written := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(written)
-		r.write(ctx)
+		r.write(heard)
 	}()
 	for ctx.Err() == nil {
 		if err := r.listen(ctx); err != nil && ctx.Err() == nil {
@@ -98,6 +99,7 @@ func (r *Receiver) Run(ctx context.Context) {
 			}
 		}
 	}
+	close(heard) // only now is there nothing left to take
 	<-written
 }
 
@@ -156,24 +158,30 @@ func (r *Receiver) take(line string, at time.Time) {
 	r.pending = append(r.pending, l)
 }
 
-func (r *Receiver) write(ctx context.Context) {
+func (r *Receiver) write(heard <-chan struct{}) {
 	tick := time.NewTicker(writeEvery)
 	defer tick.Stop()
 	var counted, trimmed time.Time
+	added := 0
 	for {
 		ending := false
 		select {
-		case <-ctx.Done():
+		case <-heard:
 			ending = true
 		case <-tick.C:
 		}
 		now := time.Now()
-		r.flush(now, ending || now.Sub(counted) >= countEvery, &counted)
+		added += r.flush(now, ending || now.Sub(counted) >= countEvery, &counted)
 		if ending {
+			r.mu.Lock()
+			if n := len(r.pending); n > 0 {
+				log.Printf("logs: %d lines lost, they could not be written before stopping", n)
+			}
+			r.mu.Unlock()
 			return
 		}
-		if now.Sub(trimmed) >= trimEvery {
-			trimmed = now
+		if now.Sub(trimmed) >= trimEvery || added >= trimAfter {
+			trimmed, added = now, 0
 			if err := r.keeper.TrimLogs(now); err != nil {
 				log.Printf("logs: forgetting the old ones failed: %v", err)
 			}
@@ -181,12 +189,13 @@ func (r *Receiver) write(ctx context.Context) {
 	}
 }
 
-func (r *Receiver) flush(now time.Time, count bool, counted *time.Time) {
+// flush writes what is waiting and returns how many lines it wrote.
+func (r *Receiver) flush(now time.Time, count bool, counted *time.Time) int {
 	r.mu.Lock()
 	list, ignored, lost := r.pending, r.ignored, r.lost
 	if len(list) == 0 && (!count || ignored == 0) {
 		r.mu.Unlock()
-		return
+		return 0
 	}
 	r.pending, r.ignored, r.lost = nil, 0, 0
 	r.mu.Unlock()
@@ -203,17 +212,18 @@ func (r *Receiver) flush(now time.Time, count bool, counted *time.Time) {
 		r.ignored += ignored
 		r.mu.Unlock()
 		r.fail(&r.writing, fmt.Errorf("writing the logs failed: %w", err))
-		return
+		return 0
 	}
 	*counted = now
 	r.fail(&r.writing, nil)
+	return len(list)
 }
 
 var (
 	priority = regexp.MustCompile(`^<(\d{1,3})>\s*`)
 	header   = regexp.MustCompile(`^[A-Z][a-z]{2} [ \d]?\d \d\d:\d\d:\d\d(\.\d+)? \S+ `)
 	program  = regexp.MustCompile(`^([\w./-]+)(\[[^\]]*\])?: `)
-	place    = regexp.MustCompile(`^\S+\(\d+\) \d+ %% ([A-Z]+ )?`) // file, line and number that a Dell puts before the text
+	place    = regexp.MustCompile(`^\S+\(\d+\) \d+ %% ((NOTE|INFO|WARN|ERR|ERRR|CRIT|ALRT|EMER|DBG) )?`) // file, line and number that a Dell puts before the text
 )
 
 // parse takes a line apart: "<189>Dec 29 23:30:56 name TRAPMGR[task]: traputil.c(753) 319343 %% NOTE Link Up: Gi1/0/19".
@@ -232,13 +242,13 @@ func parse(line string) store.Log {
 	}
 	line = line[len(header.FindString(line)):]
 	if m := program.FindStringSubmatch(line); m != nil {
-		l.Source = m[1]
+		l.Source = strings.Clone(m[1])
 		line = line[len(m[0]):]
 	}
 	line = strings.TrimSpace(line[len(place.FindString(line)):])
 	if r := []rune(line); len(r) > maxText {
 		line = string(r[:maxText]) + "…"
 	}
-	l.Text = line
+	l.Text = strings.Clone(line) // or the whole packet would stay in memory
 	return l
 }

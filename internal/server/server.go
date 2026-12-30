@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/juniorbarchini-oss/wirewatch/internal/logs"
 	"github.com/juniorbarchini-oss/wirewatch/internal/monitor"
 	"github.com/juniorbarchini-oss/wirewatch/internal/router"
 	"github.com/juniorbarchini-oss/wirewatch/internal/store"
@@ -18,10 +19,11 @@ type site struct {
 	monitor *monitor.Monitor
 	store   *store.Store // nil if the database could not be opened
 	hosts   func() map[string]router.Host
+	logs    *logs.Receiver // nil if they are not wanted
 }
 
-func New(m *monitor.Monitor, db *store.Store, hosts func() map[string]router.Host, files fs.FS) http.Handler {
-	s := &site{m, db, hosts}
+func New(m *monitor.Monitor, db *store.Store, hosts func() map[string]router.Host, received *logs.Receiver, files fs.FS) http.Handler {
+	s := &site{m, db, hosts, received}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -52,6 +54,7 @@ func New(m *monitor.Monitor, db *store.Store, hosts func() map[string]router.Hos
 	mux.HandleFunc("GET /api/devices", stored(s.devices))
 	mux.HandleFunc("PUT /api/devices/{mac}", stored(s.rename))
 	mux.HandleFunc("GET /api/usage", stored(s.usage))
+	mux.HandleFunc("GET /api/logs", stored(s.lines))
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) { events(w, r, m) })
 	// A page of another site must not rename anything from the browser of somebody at home.
 	guarded := http.NewCrossOriginProtection().Handler(mux)

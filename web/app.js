@@ -23,6 +23,7 @@ import {
   renderPortDevices,
 } from './devices.js';
 import { renderUsageView } from './usage.js';
+import { LogsView } from './logs.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -85,9 +86,11 @@ const ui = {
   tabDevices: el('tab-devices'),
   tabDevicesUnnamed: el('tab-devices-unnamed'),
   tabUsage: el('tab-usage'),
+  tabLogs: el('tab-logs'),
   viewPorts: el('view-ports'),
   viewDevices: el('view-devices'),
   viewUsage: el('view-usage'),
+  viewLogs: el('view-logs'),
 
   thDevice: el('th-device'),
   portsCount: el('ports-count'),
@@ -121,7 +124,7 @@ const app = {
   selectedId: null,
   userSelected: false,
   selectedRange: '1h',
-  activeTab: 'ports', // 'ports' | 'devices' | 'usage'
+  activeTab: 'ports', // 'ports' | 'devices' | 'usage' | 'logs'
   sortMode: 'traffic', // 'traffic' | 'port'
   showFree: false,
   dbAvailable: true,
@@ -209,6 +212,16 @@ for (const btn of ui.rangeBtns) {
 ui.tabPorts.addEventListener('click', () => setTab('ports'));
 ui.tabDevices.addEventListener('click', () => setTab('devices'));
 ui.tabUsage.addEventListener('click', () => setTab('usage'));
+ui.tabLogs.addEventListener('click', () => setTab('logs'));
+
+const logs = new LogsView({
+  note: el('logs-note'),
+  search: el('logs-search'),
+  body: el('logs-body'),
+  empty: el('logs-empty'),
+  more: el('logs-more'),
+}, () => app.activeTab === 'logs' && !document.hidden);
+logs.whenEnabled(() => { ui.tabLogs.hidden = !app.dbAvailable; });
 
 ui.devSearch.addEventListener('input', () => {
   app.devQuery = ui.devSearch.value;
@@ -234,6 +247,7 @@ for (const btn of ui.usageSortBtns) {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && app.state) {
     chart.syncVisible();
+    logs.refresh();
     renderTable(app.state.ports, getLagMap(app.state.ports), getLagIds(app.state.ports), isDimmed());
     if (Date.now() - app.lastDevicesFetch > 30_000) fetchDevices();
     if (Date.now() - app.lastUsageFetch > 60_000) fetchUsage();
@@ -253,6 +267,7 @@ function markDbUnavailable() {
   }
   ui.tabDevices.hidden = true;
   ui.tabUsage.hidden = true;
+  ui.tabLogs.hidden = true;
   ui.thDevice.hidden = true;
   ui.detailDevicesBox.hidden = true;
   if (app.activeTab !== 'ports') setTab('ports');
@@ -266,6 +281,8 @@ function setTab(tab) {
   ui.tabPorts.setAttribute('aria-selected', String(tab === 'ports'));
   ui.tabDevices.setAttribute('aria-selected', String(tab === 'devices'));
   ui.tabUsage.setAttribute('aria-selected', String(tab === 'usage'));
+  ui.tabLogs.setAttribute('aria-selected', String(tab === 'logs'));
+  ui.viewLogs.hidden = tab !== 'logs';
   ui.viewPorts.hidden = tab !== 'ports';
   ui.viewDevices.hidden = tab !== 'devices';
   ui.viewUsage.hidden = tab !== 'usage';
@@ -275,6 +292,8 @@ function setTab(tab) {
   } else if (tab === 'usage') {
     if (Date.now() - app.lastUsageFetch > 30_000) fetchUsage();
     renderUsage();
+  } else if (tab === 'logs') {
+    logs.refresh();
   }
 }
 

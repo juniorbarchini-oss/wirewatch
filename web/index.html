@@ -321,30 +321,67 @@
 
         <!-- TAB 4: LOGS -->
         <div id="view-logs" role="tabpanel" aria-labelledby="tab-logs" hidden>
-          <div class="panel-head table-head-bar">
+          <div class="panel-head table-head-bar logs-head">
             <div class="panel-head-left">
               <h2 class="panel-title">Switch Logs</h2>
               <span id="logs-note" class="panel-sub">–</span>
             </div>
-            <div class="table-controls dev-controls">
-              <input type="search" id="logs-search" class="dev-search" placeholder="Search logs…" aria-label="Search logs">
+            <div class="table-controls dev-controls logs-search-wrap">
+              <input type="search" id="logs-search" class="dev-search" placeholder="Search all 30 days…" aria-label="Search logs">
             </div>
           </div>
 
-          <div class="ports-table-wrap">
+          <div id="logs-problem" class="warning-banner logs-banner" role="status" hidden>
+            <strong class="warning-label">Receiver issue</strong>
+            <span id="logs-problem-text"></span>
+          </div>
+
+          <div id="logs-error" class="alert-banner logs-banner" role="alert" hidden>
+            <div class="alert-content">
+              <strong>Read error</strong>
+              <span id="logs-error-text">The logs could not be read.</span>
+            </div>
+            <button type="button" id="logs-retry" class="btn-mini">Retry</button>
+          </div>
+
+          <div class="logs-toolbar">
+            <div class="seg-group logs-filters" role="group" aria-label="Filter loaded logs">
+              <button type="button" class="seg-btn logs-filter-btn" data-filter="all" aria-pressed="true">
+                All <span class="filter-count" data-count="all">0</span>
+              </button>
+              <button type="button" class="seg-btn logs-filter-btn" data-filter="important" aria-pressed="false">
+                Important <span class="filter-count" data-count="important">0</span>
+              </button>
+              <button type="button" class="seg-btn logs-filter-btn" data-filter="links" aria-pressed="false">
+                Links <span class="filter-count" data-count="links">0</span>
+              </button>
+              <button type="button" class="seg-btn logs-filter-btn" data-filter="lacp" aria-pressed="false">
+                LACP <span class="filter-count" data-count="lacp">0</span>
+              </button>
+              <button type="button" class="seg-btn logs-filter-btn" data-filter="issues" aria-pressed="false">
+                Warn/Err <span class="filter-count" data-count="issues">0</span>
+              </button>
+            </div>
+            <span id="logs-scope" class="logs-scope"></span>
+          </div>
+
+          <div class="ports-table-wrap logs-table-wrap">
             <table class="logs-table">
               <thead>
                 <tr>
                   <th scope="col" class="col-l-time">Time</th>
-                  <th scope="col" class="col-l-level">Level</th>
+                  <th scope="col" class="col-l-level">Event</th>
                   <th scope="col" class="col-l-source">Source</th>
                   <th scope="col">Message</th>
                 </tr>
               </thead>
               <tbody id="logs-body"></tbody>
             </table>
-            <div id="logs-empty" class="empty-state" hidden>No logs yet.</div>
-            <button type="button" id="logs-more" class="toggle-btn logs-more" hidden>Load older</button>
+            <div id="logs-empty" class="empty-state logs-empty" hidden>No logs yet.</div>
+            <div id="logs-footer" class="logs-footer" hidden>
+              <button type="button" id="logs-more" class="toggle-btn logs-more" hidden>Load older</button>
+              <span id="logs-cap" class="logs-cap"></span>
+            </div>
           </div>
         </div>
       </section>
